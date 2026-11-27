@@ -127,10 +127,11 @@ Los flags de la linea de comandos pisan el archivo.
 Cada compilacion copia el archivo elegido (y sus cabeceras) a:
 
 ```
-~/.cache/guayaba-arduino-tui/sketches/<nombre>-<hash>/
+~/.cache/guayaba-arduino-tui/sketches/<nombre>-<hash>/<nombre>/
 ```
 
-Para un `.cpp`, el destino es `<nombre>.ino`; para un `.ino`, se copian tambien
+Para un `.cpp`, el destino es `<nombre>/<nombre>.ino` (la carpeta y el archivo
+deben llamarse igual, lo exige arduino-cli); para un `.ino`, se copian tambien
 las demas pestanas `.ino` y las cabeceras de la misma carpeta. Nunca se escribe
 en tu carpeta de origen.
 
