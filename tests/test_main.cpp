@@ -1,0 +1,13 @@
+#include "tests.hpp"
+
+int main() {
+    run_json_tests();
+    run_config_tests();
+    run_tree_tests();
+    run_process_tests();
+    run_serial_tests();
+    run_sketch_tests();
+
+    std::cout << "all checks passed.\n";
+    return 0;
+}

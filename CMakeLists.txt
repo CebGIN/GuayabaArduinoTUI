@@ -1,0 +1,62 @@
+cmake_minimum_required(VERSION 3.14)
+
+project(GuayabaArduinoTUI
+    VERSION 0.1.0
+    DESCRIPTION "TUI para compilar y cargar sketches en un Arduino conectado"
+    LANGUAGES CXX
+)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+endif()
+
+# El motor va copiado en third_party mientras se formaliza como submodulo.
+# Cuando exista como submodulo, la misma ruta y este bloque siguen valiendo.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/GuayabaTUIEngine/CMakeLists.txt")
+    add_subdirectory(third_party/GuayabaTUIEngine)
+else()
+    find_package(GuayabaTUIEngine 1.3 REQUIRED)
+endif()
+
+find_package(Threads REQUIRED)
+
+add_library(guayaba_arduino_core STATIC
+    src/Json.cpp
+    src/Config.cpp
+    src/Process.cpp
+    src/TreeModel.cpp
+    src/SketchRepository.cpp
+    src/SerialMonitor.cpp
+    src/ArduinoService.cpp
+)
+target_include_directories(guayaba_arduino_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(guayaba_arduino_core PUBLIC Threads::Threads)
+
+add_executable(guayaba-arduino-tui
+    src/main.cpp
+    src/App.cpp
+    src/Ui/TreeView.cpp
+)
+target_link_libraries(guayaba-arduino-tui PRIVATE
+    guayaba_arduino_core
+    GuayabaTUIEngine::GuayabaTUIEngine
+)
+
+option(GUAYABA_ARDUINO_TUI_TESTS "Compila las pruebas headless de la app" OFF)
+
+if(GUAYABA_ARDUINO_TUI_TESTS)
+    add_executable(guayaba_arduino_tests
+        tests/test_main.cpp
+        tests/test_json.cpp
+        tests/test_config.cpp
+        tests/test_tree.cpp
+        tests/test_process.cpp
+        tests/test_serial.cpp
+        tests/test_sketch.cpp
+    )
+    target_link_libraries(guayaba_arduino_tests PRIVATE guayaba_arduino_core)
+endif()

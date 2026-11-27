@@ -1,0 +1,37 @@
+#ifndef GUAYABA_ARDUINO_TUI_TESTS_HPP
+#define GUAYABA_ARDUINO_TUI_TESTS_HPP
+
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+
+namespace fs = std::filesystem;
+
+#define CHECK(condition)                                                                  \
+    do {                                                                                  \
+        if (!(condition)) {                                                               \
+            std::cerr << "FALLO " << __FILE__ << ":" << __LINE__ << ": " #condition "\n";  \
+            std::exit(1);                                                                 \
+        }                                                                                 \
+    } while (false)
+
+inline fs::path make_temp_dir(const std::string& prefix) {
+    std::string pattern = "/tmp/opencode/" + prefix + "-XXXXXX";
+    std::string buffer = pattern;
+    char* created = mkdtemp(buffer.data());
+    if (created == nullptr) {
+        std::cerr << "no se pudo crear el directorio temporal\n";
+        std::exit(1);
+    }
+    return fs::path(created);
+}
+
+void run_json_tests();
+void run_config_tests();
+void run_tree_tests();
+void run_process_tests();
+void run_serial_tests();
+void run_sketch_tests();
+
+#endif // GUAYABA_ARDUINO_TUI_TESTS_HPP
