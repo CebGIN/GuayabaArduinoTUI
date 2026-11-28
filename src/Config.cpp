@@ -1,6 +1,7 @@
 #include "Config.hpp"
 
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -76,6 +77,14 @@ void apply_key(Config& config, std::string key, const std::string& value,
         if (!parse_bool(value, config.show_hidden) && warnings != nullptr) {
             warnings->push_back("show_hidden no valido: " + value);
         }
+    } else if (key == "editor") {
+        config.editor = value;
+    } else if (key == "bell") {
+        if (value == "errors" || value == "off") {
+            config.bell = value;
+        } else if (warnings != nullptr) {
+            warnings->push_back("bell no valido (errors|off): " + value);
+        }
     } else if (warnings != nullptr) {
         warnings->push_back("clave desconocida en config: " + key);
     }
@@ -125,6 +134,65 @@ Config load_config(const std::string& path, Config config, std::vector<std::stri
     return config;
 }
 
+bool save_config(const std::string& path, const Config& config, std::string* error) {
+    const std::filesystem::path target(path);
+    std::error_code code;
+
+    if (target.has_parent_path()) {
+        std::filesystem::create_directories(target.parent_path(), code);
+        if (code) {
+            if (error != nullptr) error->assign("no se pudo crear " + target.parent_path().string()
+                                                + ": " + code.message());
+            return false;
+        }
+    }
+
+    auto quoted = [](const std::string& value) {
+        if (value.empty()) return std::string();
+        if (value.find_first_of(" \t\"") == std::string::npos) return value;
+        return "\"" + value + "\"";
+    };
+
+    std::ostringstream text;
+    text << "# GuayabaArduinoTUI\n"
+         << "# Generado desde la aplicacion; los flags de la linea de comandos\n"
+         << "# siguen teniendo prioridad al arrancar.\n"
+         << "root = " << quoted(config.root) << "\n"
+         << "port = " << quoted(config.port) << "\n"
+         << "fqbn = " << quoted(config.fqbn) << "\n"
+         << "arduino_cli = " << quoted(config.arduino_cli) << "\n"
+         << "baud = " << config.baud << "\n"
+         << "max_depth = " << config.max_depth << "\n"
+         << "show_hidden = " << (config.show_hidden ? "true" : "false") << "\n"
+         << "editor = " << quoted(config.editor) << "\n"
+         << "bell = " << quoted(config.bell) << "\n";
+
+    const std::filesystem::path temporary = target.string() + ".tmp";
+    {
+        std::ofstream file(temporary, std::ios::trunc);
+        if (!file.is_open()) {
+            if (error != nullptr) error->assign("no se pudo escribir " + temporary.string());
+            return false;
+        }
+        file << text.str();
+        file.flush();
+        if (!file.good()) {
+            if (error != nullptr) error->assign("fallo al escribir " + temporary.string());
+            std::filesystem::remove(temporary, code);
+            return false;
+        }
+    }
+
+    std::filesystem::rename(temporary, target, code);
+    if (code) {
+        if (error != nullptr) error->assign("no se pudo reemplazar " + target.string()
+                                            + ": " + code.message());
+        std::filesystem::remove(temporary, code);
+        return false;
+    }
+    return true;
+}
+
 bool parse_arguments(int argc, char** argv, Config& config, int& exit_code) {
     exit_code = 0;
 
@@ -139,6 +207,7 @@ bool parse_arguments(int argc, char** argv, Config& config, int& exit_code) {
         }
     }
 
+    config.config_path = config_path;
     config = load_config(config_path, config, &config.warnings);
 
     for (int i = 1; i < argc; ++i) {
@@ -168,7 +237,7 @@ bool parse_arguments(int argc, char** argv, Config& config, int& exit_code) {
             return false;
         }
         if (argument == "--version") {
-            std::cout << "guayaba-arduino-tui 0.1.0\n";
+            std::cout << "guayaba-arduino-tui 0.2.0\n";
             return false;
         }
         if (argument == "--config" || argument.rfind("--config=", 0) == 0) {
@@ -188,6 +257,20 @@ bool parse_arguments(int argc, char** argv, Config& config, int& exit_code) {
         }
         if (exit_code != 0) return false;
         if (value("--arduino-cli", config.arduino_cli)) {
+            continue;
+        }
+        if (exit_code != 0) return false;
+        if (value("--editor", config.editor)) {
+            continue;
+        }
+        if (exit_code != 0) return false;
+        if (value("--bell", value_text)) {
+            if (value_text != "errors" && value_text != "off") {
+                std::cerr << "bell no valido (errors|off): " << value_text << "\n";
+                exit_code = 2;
+                return false;
+            }
+            config.bell = value_text;
             continue;
         }
         if (exit_code != 0) return false;
@@ -235,6 +318,8 @@ std::string help_text() {
         << "                        (por defecto: arduino:avr:nano:cpu=atmega328old)\n"
         << "  --baud N              baudios del monitor serie (por defecto: 9600)\n"
         << "  --arduino-cli RUTA    binario de arduino-cli (por defecto: arduino-cli)\n"
+        << "  --editor COMANDO      editor externo (por defecto: $VISUAL/$EDITOR)\n"
+        << "  --bell errors|off     campana al fallar (por defecto: errors)\n"
         << "  --max-depth N         profundidad del arbol (por defecto: 4)\n"
         << "  --show-hidden         incluye archivos y carpetas ocultos\n"
         << "  --config ARCHIVO      archivo INI de configuracion\n"
@@ -242,7 +327,8 @@ std::string help_text() {
         << "  --version             version\n"
         << "\n"
         << "Config por defecto: " << default_config_path() << "\n"
-        << "Teclas: c compilar, u subir, m monitor, r refrescar, q salir\n";
+        << "Teclas: e editar, c compilar, u subir, s subir+monitor, m monitor,\n"
+        << "        p problemas, F2 config, g buscar, ? ayuda, q salir\n";
     return out.str();
 }
 

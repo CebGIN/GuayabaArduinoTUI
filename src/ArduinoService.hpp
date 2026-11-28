@@ -45,6 +45,14 @@ public:
     // "auto" uses the detected port.
     std::string effective_port() const;
 
+    // Runtime changes from the settings screen. They wake the scanner so the
+    // board panel reflects the new port immediately.
+    void set_port(std::string port);
+    void set_fqbn(std::string fqbn);
+    void rescan_now();
+
+    Config config_snapshot() const;
+
 private:
     struct JobRequest {
         enum class Kind { Compile, Upload };
@@ -60,8 +68,10 @@ private:
 
     void scanner_loop();
     void refresh_board();
+    Config config_copy() const;
 
     std::shared_ptr<SharedState> state;
+    mutable std::mutex config_mutex;
     Config config;
 
     std::atomic<bool> job_busy{false};

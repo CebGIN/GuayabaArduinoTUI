@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.14)
 
 project(GuayabaArduinoTUI
-    VERSION 0.1.0
-    DESCRIPTION "TUI para compilar y cargar sketches en un Arduino conectado"
+    VERSION 0.2.0
+    DESCRIPTION "TUI para editar, compilar y cargar sketches en un Arduino conectado"
     LANGUAGES CXX
 )
 
@@ -32,6 +32,10 @@ add_library(guayaba_arduino_core STATIC
     src/SketchRepository.cpp
     src/SerialMonitor.cpp
     src/ArduinoService.cpp
+    src/BuildReport.cpp
+    src/EditorLauncher.cpp
+    src/FileActions.cpp
+    src/Search.cpp
 )
 target_include_directories(guayaba_arduino_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(guayaba_arduino_core PUBLIC Threads::Threads)
@@ -39,6 +43,7 @@ target_link_libraries(guayaba_arduino_core PUBLIC Threads::Threads)
 add_executable(guayaba-arduino-tui
     src/main.cpp
     src/App.cpp
+    src/EditorRunner.cpp
     src/Ui/TreeView.cpp
 )
 target_link_libraries(guayaba-arduino-tui PRIVATE
@@ -57,6 +62,10 @@ if(GUAYABA_ARDUINO_TUI_TESTS)
         tests/test_process.cpp
         tests/test_serial.cpp
         tests/test_sketch.cpp
+        tests/test_build_report.cpp
+        tests/test_file_actions.cpp
+        tests/test_search.cpp
+        tests/test_editor.cpp
     )
     target_link_libraries(guayaba_arduino_tests PRIVATE guayaba_arduino_core)
 endif()

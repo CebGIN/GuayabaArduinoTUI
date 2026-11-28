@@ -7,6 +7,10 @@ int main() {
     run_process_tests();
     run_serial_tests();
     run_sketch_tests();
+    run_build_report_tests();
+    run_file_actions_tests();
+    run_search_tests();
+    run_editor_tests();
 
     std::cout << "all checks passed.\n";
     return 0;

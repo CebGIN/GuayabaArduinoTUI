@@ -33,5 +33,9 @@ void run_tree_tests();
 void run_process_tests();
 void run_serial_tests();
 void run_sketch_tests();
+void run_build_report_tests();
+void run_file_actions_tests();
+void run_search_tests();
+void run_editor_tests();
 
 #endif // GUAYABA_ARDUINO_TUI_TESTS_HPP

@@ -221,6 +221,14 @@ void SceneManager::stop_running() {
     this->is_running = false;
 }
 
+void SceneManager::suspend_terminal() {
+    if (os_terminal) os_terminal->suspend();
+}
+
+void SceneManager::resume_terminal() {
+    if (os_terminal) os_terminal->resume();
+}
+
 void SceneManager::set_target_fps(int fps) {
     this->target_fps = fps > 0 ? fps : 0;
 }

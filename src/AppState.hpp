@@ -3,10 +3,22 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace gatu {
+
+struct DetectedPort {
+    std::string address;
+    std::string protocol;
+    std::string protocol_label;
+    std::string board_name;
+    std::string fqbn;
+    bool can_read = false;
+    bool can_write = false;
+};
 
 struct BoardInfo {
     bool present = false;
@@ -21,6 +33,10 @@ struct BoardInfo {
     bool can_read = false;
     bool can_write = false;
     std::string scan_error;
+
+    // Every candidate arduino-cli reported (or every /dev/ttyUSB* found when it
+    // reported none), for the port picker.
+    std::vector<DetectedPort> ports;
 };
 
 enum class JobState {
@@ -39,6 +55,11 @@ struct JobInfo {
     int exit_code = 0;
     std::string log;
     std::uint64_t generation = 0;
+
+    // Filled once the sketch is prepared: where arduino-cli compiles and which
+    // original file it came from. The UI maps diagnostics back with these.
+    std::filesystem::path prepared_dir;
+    std::filesystem::path source_path;
 };
 
 /*
@@ -76,6 +97,14 @@ public:
     void set_job_message(const std::string& message) {
         std::lock_guard<std::mutex> lock(mutex);
         job.message = message;
+        ++job.generation;
+    }
+
+    void set_job_inputs(const std::filesystem::path& prepared,
+                        const std::filesystem::path& source) {
+        std::lock_guard<std::mutex> lock(mutex);
+        job.prepared_dir = prepared;
+        job.source_path = source;
         ++job.generation;
     }
 

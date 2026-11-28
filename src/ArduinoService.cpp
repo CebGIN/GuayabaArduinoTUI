@@ -21,12 +21,7 @@ std::string first_line(const std::string& text) {
     return end == std::string::npos ? text : text.substr(0, end);
 }
 
-// arduino-cli's serial-discovery hides ports the user cannot open, so a board
-// connected without dialout permissions looks like "no ports" rather than a
-// permission error. Fall back to /dev so the UI can say what is going on.
-BoardInfo detect_port_in_dev(const std::string& wanted) {
-    BoardInfo info;
-
+std::vector<fs::path> serial_candidates() {
     std::vector<fs::path> candidates;
     std::error_code error;
     for (const fs::directory_entry& entry : fs::directory_iterator("/dev", error)) {
@@ -37,27 +32,51 @@ BoardInfo detect_port_in_dev(const std::string& wanted) {
         }
     }
     std::sort(candidates.begin(), candidates.end());
+    return candidates;
+}
 
-    fs::path chosen;
+DetectedPort make_dev_port(const fs::path& path) {
+    DetectedPort port;
+    port.address = path.string();
+    port.protocol = "serial";
+    port.protocol_label = "Puerto serie (/dev)";
+    port.can_read = access(port.address.c_str(), R_OK) == 0;
+    port.can_write = access(port.address.c_str(), W_OK) == 0;
+    return port;
+}
+
+// arduino-cli's serial-discovery hides ports the user cannot open, so a board
+// connected without dialout permissions looks like "no ports" rather than a
+// permission error. Fall back to /dev so the UI can say what is going on.
+BoardInfo detect_port_in_dev(const std::string& wanted) {
+    BoardInfo info;
+
+    const std::vector<fs::path> candidates = serial_candidates();
+    for (const fs::path& candidate : candidates) info.ports.push_back(make_dev_port(candidate));
+
+    DetectedPort chosen;
+    bool found = false;
     if (!wanted.empty() && wanted != "auto") {
-        for (const fs::path& candidate : candidates) {
-            if (candidate.string() == wanted) {
-                chosen = candidate;
+        for (const DetectedPort& port : info.ports) {
+            if (port.address == wanted) {
+                chosen = port;
+                found = true;
                 break;
             }
         }
-    } else if (!candidates.empty()) {
-        chosen = candidates.front();
+    } else if (!info.ports.empty()) {
+        chosen = info.ports.front();
+        found = true;
     }
 
-    if (chosen.empty()) return info;
+    if (!found) return info;
 
     info.present = true;
-    info.port = chosen.string();
-    info.protocol = "serial";
-    info.protocol_label = "Puerto serie (/dev)";
-    info.can_read = access(info.port.c_str(), R_OK) == 0;
-    info.can_write = access(info.port.c_str(), W_OK) == 0;
+    info.port = chosen.address;
+    info.protocol = chosen.protocol;
+    info.protocol_label = chosen.protocol_label;
+    info.can_read = chosen.can_read;
+    info.can_write = chosen.can_write;
     if (!info.can_write) {
         info.scan_error = "sin permiso sobre " + info.port
             + ": agrega tu usuario al grupo dialout y vuelve a entrar";
@@ -86,9 +105,39 @@ ArduinoService::~ArduinoService() {
     if (job_thread.joinable()) job_thread.join();
 }
 
+Config ArduinoService::config_copy() const {
+    std::lock_guard<std::mutex> lock(config_mutex);
+    return config;
+}
+
+Config ArduinoService::config_snapshot() const {
+    return config_copy();
+}
+
 std::string ArduinoService::effective_port() const {
-    if (config.port != "auto" && !config.port.empty()) return config.port;
+    const Config current = config_copy();
+    if (current.port != "auto" && !current.port.empty()) return current.port;
     return state->board_snapshot().port;
+}
+
+void ArduinoService::set_port(std::string port) {
+    {
+        std::lock_guard<std::mutex> lock(config_mutex);
+        config.port = port.empty() ? "auto" : std::move(port);
+    }
+    scan_cv.notify_all();
+}
+
+void ArduinoService::set_fqbn(std::string fqbn) {
+    {
+        std::lock_guard<std::mutex> lock(config_mutex);
+        config.fqbn = std::move(fqbn);
+    }
+    scan_cv.notify_all();
+}
+
+void ArduinoService::rescan_now() {
+    scan_cv.notify_all();
 }
 
 bool ArduinoService::start_compile(const fs::path& source) {
@@ -132,6 +181,7 @@ void ArduinoService::run_job(JobRequest request) {
         return;
     }
     if (!prepared.log.empty()) state->append_job_log(prepared.log);
+    state->set_job_inputs(prepared.directory, request.source);
 
     int compile_exit = 0;
     run_compile(prepared.directory, prepared.name, compile_exit);
@@ -187,10 +237,12 @@ void ArduinoService::run_compile(const fs::path& sketch_directory, const std::st
                                  int& exit_code) {
     state->set_job_message("Compilando " + name + "...");
 
+    const Config current = config_copy();
     const std::vector<std::string> argv = {
-        config.arduino_cli,
+        current.arduino_cli,
         "compile",
-        "--fqbn", config.fqbn,
+        "--no-color",
+        "--fqbn", current.fqbn,
         "--warnings", "default",
         sketch_directory.string(),
     };
@@ -203,7 +255,7 @@ void ArduinoService::run_compile(const fs::path& sketch_directory, const std::st
 
     if (!result.spawned) {
         state->append_job_log(result.spawn_error + "\n");
-        state->append_job_log("Revisa que '" + config.arduino_cli + "' exista en el PATH.\n");
+        state->append_job_log("Revisa que '" + current.arduino_cli + "' exista en el PATH.\n");
         exit_code = 127;
         return;
     }
@@ -215,11 +267,13 @@ void ArduinoService::run_upload(const fs::path& sketch_directory, const std::str
                                 int& exit_code) {
     state->set_job_message("Subiendo a " + port + "...");
 
+    const Config current = config_copy();
     const std::vector<std::string> argv = {
-        config.arduino_cli,
+        current.arduino_cli,
         "upload",
+        "--no-color",
         "-p", port,
-        "--fqbn", config.fqbn,
+        "--fqbn", current.fqbn,
         sketch_directory.string(),
     };
 
@@ -250,9 +304,10 @@ void ArduinoService::scanner_loop() {
 
 void ArduinoService::refresh_board() {
     BoardInfo info;
+    const Config current = config_copy();
 
     const std::vector<std::string> argv = {
-        config.arduino_cli,
+        current.arduino_cli,
         "board", "list", "--format", "json",
     };
 
@@ -292,7 +347,7 @@ void ArduinoService::refresh_board() {
         return;
     }
 
-    const JsonValue* chosen = nullptr;
+    std::vector<const JsonValue*> port_objects;
     for (const JsonValue& entry : detected->items()) {
         const JsonValue* port = entry.find("port");
         if (port == nullptr || !port->is_object()) continue;
@@ -300,40 +355,68 @@ void ArduinoService::refresh_board() {
         const std::string address = port->string_or("address");
         if (address.empty()) continue;
 
-        if (config.port != "auto" && !config.port.empty()) {
-            if (address == config.port) {
-                chosen = port;
-                break;
-            }
-            continue;
+        DetectedPort candidate;
+        candidate.address = address;
+        candidate.protocol = port->string_or("protocol");
+        candidate.protocol_label = port->string_or("protocol_label");
+        candidate.can_read = access(address.c_str(), R_OK) == 0;
+        candidate.can_write = access(address.c_str(), W_OK) == 0;
+
+        if (const JsonValue* matching = port->find("matching_boards");
+            matching != nullptr && matching->is_array() && !matching->items().empty()) {
+            candidate.board_name = matching->items().front().string_or("name");
+            candidate.fqbn = matching->items().front().string_or("fqbn");
         }
 
-        const std::string protocol = port->string_or("protocol");
-        if (protocol == "serial") {
-            chosen = port;
-            break;
-        }
-        if (chosen == nullptr) chosen = port;
+        info.ports.push_back(candidate);
+        port_objects.push_back(port);
     }
 
-    if (chosen == nullptr) {
-        BoardInfo fallback = detect_port_in_dev(config.port);
+    int chosen_index = -1;
+    if (current.port != "auto" && !current.port.empty()) {
+        for (int index = 0; index < static_cast<int>(info.ports.size()); ++index) {
+            if (info.ports[static_cast<std::size_t>(index)].address == current.port) {
+                chosen_index = index;
+                break;
+            }
+        }
+    } else {
+        for (int index = 0; index < static_cast<int>(info.ports.size()); ++index) {
+            if (info.ports[static_cast<std::size_t>(index)].protocol == "serial") {
+                chosen_index = index;
+                break;
+            }
+        }
+        if (chosen_index < 0 && !info.ports.empty()) chosen_index = 0;
+    }
+
+    if (chosen_index < 0) {
+        BoardInfo fallback = detect_port_in_dev(current.port);
         if (fallback.present) {
             state->set_board(fallback);
             return;
         }
 
-        if (config.port != "auto" && !config.port.empty()) {
-            info.scan_error = "no se detecto el puerto " + config.port;
+        // No board-list port was usable, but /dev may still have candidates the
+        // serial discovery hid. Keep them so the picker can show them.
+        info.ports = std::move(fallback.ports);
+
+        if (current.port != "auto" && !current.port.empty()) {
+            info.scan_error = "no se detecto el puerto " + current.port;
         }
         state->set_board(info);
         return;
     }
 
+    const JsonValue* chosen = port_objects[static_cast<std::size_t>(chosen_index)];
+    const DetectedPort& picked = info.ports[static_cast<std::size_t>(chosen_index)];
+
     info.present = true;
-    info.port = chosen->string_or("address");
-    info.protocol = chosen->string_or("protocol");
-    info.protocol_label = chosen->string_or("protocol_label");
+    info.port = picked.address;
+    info.protocol = picked.protocol;
+    info.protocol_label = picked.protocol_label;
+    info.matching_board = picked.board_name;
+    info.matching_fqbn = picked.fqbn;
 
     if (const JsonValue* properties = chosen->find("properties")) {
         info.vid = properties->string_or("vid");
@@ -341,16 +424,8 @@ void ArduinoService::refresh_board() {
         info.serial = properties->string_or("serialNumber");
     }
 
-    // arduino-cli includes the recognized board when it knows the port; clones
-    // often come back with no matching_boards at all.
-    if (const JsonValue* matching = chosen->find("matching_boards");
-        matching != nullptr && matching->is_array() && !matching->items().empty()) {
-        info.matching_board = matching->items().front().string_or("name");
-        info.matching_fqbn = matching->items().front().string_or("fqbn");
-    }
-
-    info.can_read = access(info.port.c_str(), R_OK) == 0;
-    info.can_write = access(info.port.c_str(), W_OK) == 0;
+    info.can_read = picked.can_read;
+    info.can_write = picked.can_write;
 
     state->set_board(info);
 }

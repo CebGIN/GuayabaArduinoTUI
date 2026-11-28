@@ -20,6 +20,8 @@ void run_config_tests() {
              << "arduino_cli = \"/opt/arduino cli/arduino-cli\"\n"
              << "max_depth = 7\n"
              << "show_hidden = yes\n"
+             << "editor = nano -w\n"
+             << "bell = off\n"
              << "desconocida = 1\n";
     }
 
@@ -34,6 +36,8 @@ void run_config_tests() {
     CHECK(config.arduino_cli == "/opt/arduino cli/arduino-cli");
     CHECK(config.max_depth == 7);
     CHECK(config.show_hidden);
+    CHECK(config.editor == "nano -w");
+    CHECK(config.bell == "off");
     CHECK(warnings.size() == 1);
 
     // Missing file leaves everything untouched.
@@ -50,6 +54,8 @@ void run_config_tests() {
         "--port=/dev/ttyACM0",
         "--baud", "115200",
         "--max-depth", "2",
+        "--editor", "vim",
+        "--bell", "errors",
     };
     std::vector<char*> raw;
     for (std::string& argument : arguments) raw.push_back(argument.data());
@@ -64,6 +70,27 @@ void run_config_tests() {
     CHECK(parsed.max_depth == 2);
     // Not overridden, so it still comes from the INI.
     CHECK(parsed.fqbn == "arduino:avr:uno");
+    CHECK(parsed.editor == "vim");
+    CHECK(parsed.bell == "errors");
+    CHECK(parsed.config_path == ini.string());
+
+    // Saving rewrites every known key and loads back to the same values.
+    const fs::path saved = directory / "guardada" / "config.ini";
+    std::string save_error;
+    parsed.root = "/tmp/otra raiz";
+    CHECK(gatu::save_config(saved.string(), parsed, &save_error));
+    CHECK(save_error.empty());
+    CHECK(fs::exists(saved));
+
+    gatu::Config reloaded;
+    reloaded = gatu::load_config(saved.string(), reloaded, nullptr);
+    CHECK(reloaded.root == "/tmp/otra raiz");
+    CHECK(reloaded.port == "/dev/ttyACM0");
+    CHECK(reloaded.baud == 115200);
+    CHECK(reloaded.fqbn == "arduino:avr:uno");
+    CHECK(reloaded.editor == "vim");
+    CHECK(reloaded.bell == "errors");
+    CHECK(reloaded.max_depth == 2);
 
     // Invalid values are rejected.
     std::vector<std::string> bad = {"guayaba-arduino-tui", "--baud", "nope"};

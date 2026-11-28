@@ -263,6 +263,13 @@ void LinuxTerminal::init() {
     tcgetattr(STDIN_FILENO, &original_termios);
     termios_stored = true;
 
+    // Nothing typed before entering the UI (or while an external program owned
+    // the terminal) belongs to this session.
+    pending_bytes.clear();
+    input_events.clear();
+    keys_pressed.clear();
+    esc_waiting = false;
+
     // 1. Switch to alternate screen buffer FIRST (so everything appears there)
     write(STDOUT_FILENO, "\x1b[?1049h", 8);
     // 2. Hide cursor
@@ -273,13 +280,15 @@ void LinuxTerminal::init() {
 }
 
 void LinuxTerminal::restore() {
+    // Mouse tracking is disabled before leaving the alternate screen: otherwise
+    // the sequence lands on the user's normal screen and shows up as garbage.
+    disable_mouse_tracking();
+    disable_raw_mode();
+
     // Show cursor
     write(STDOUT_FILENO, "\x1b[?25h", 6);
     // Switch back from alternate screen
     write(STDOUT_FILENO, "\x1b[?1049l", 8);
-
-    disable_mouse_tracking();
-    disable_raw_mode();
 }
 
 void LinuxTerminal::set_cursor_visible(bool visible) {

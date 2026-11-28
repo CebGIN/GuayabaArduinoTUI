@@ -20,6 +20,15 @@ struct Config {
     int max_depth = 4;
     bool show_hidden = false;
 
+    // Empty means $VISUAL/$EDITOR/nano, resolved at launch time.
+    std::string editor;
+
+    // "errors" rings the bell when a job fails; "off" never does.
+    std::string bell = "errors";
+
+    // Where load/save read and write. Filled by parse_arguments().
+    std::string config_path;
+
     // Filled by load_config()/parse_arguments(): warnings the UI can show.
     std::vector<std::string> warnings;
 };
@@ -29,6 +38,10 @@ std::string default_cache_dir();
 
 // Missing file is not an error: it returns `config` unchanged.
 Config load_config(const std::string& path, Config config, std::vector<std::string>* warnings);
+
+// Writes every known key to `path`, atomically (a sibling .tmp then rename).
+// Missing parent directories are created.
+bool save_config(const std::string& path, const Config& config, std::string* error);
 
 // Parses the flags the app understands. Returns false when --help/--version was
 // printed or an argument is invalid; `exit_code` then carries what main() should

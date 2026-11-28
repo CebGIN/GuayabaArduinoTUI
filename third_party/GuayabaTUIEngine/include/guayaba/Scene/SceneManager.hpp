@@ -114,6 +114,17 @@ class SceneManager {
         void stop_running();
 
         /*
+            Temporarily gives the terminal back to the caller, for running an
+            external editor or pager, and takes it again afterwards. The frame
+            loop must be the caller: these are meant to be used from a script
+            callback, which blocks the loop while the child runs.
+
+            No-op when the manager is not running.
+        */
+        void suspend_terminal();
+        void resume_terminal();
+
+        /*
             Frame rate cap for the loop. 0 (the default) leaves it uncapped, for a
             scene that measures its own frame time. A positive value makes the loop
             sleep out the unused part of each frame's budget, so a scene that only

@@ -1,7 +1,7 @@
 # GuayabaArduinoTUI
 
-TUI en C++17 para navegar tus sketches, compilarlos, cargarlos en un Arduino y
-ver el monitor serie, sin salir de la terminal.
+TUI en C++17 para navegar tus sketches, editarlos, compilarlos, cargarlos en un
+Arduino y ver el monitor serie, sin salir de la terminal.
 
 Construida sobre [GuayabaTUIEngine](https://github.com/CebGIN/GuayabaTUIEngine),
 que hoy vive copiado en `third_party/GuayabaTUIEngine` (ver
@@ -11,24 +11,39 @@ que hoy vive copiado en `third_party/GuayabaTUIEngine` (ver
 ┌─ SKETCHES ─────────────┬─ ARDUINO ──────────────────────────┐
 │ Buscar sketch...       │ Puerto : /dev/ttyUSB0  Serial (USB) │
 │ ├─ ▾ Practicas         │ USB    : VID 0x0403 PID 0x6001 ...  │
-│ │  ├─   Practica1.cpp  │ Placa  : no identificada ...        │
+│ │  ├─   Practica1.cpp  │ Placa  : Arduino Nano              │
 │ │  └─   Practica2.cpp  │ FQBN   : arduino:avr:nano:old       │
 │ └─ ▸ Ejemplos          │ Acceso : OK                         │
+│                        │ FLASH  [█░░░░░░░░░] 924/30720 B 3%  │
+│                        │ RAM    [░░░░░░░░░░]   9/2048 B 0%   │
 │                        │ [Abrir monitor] [Baud: 9600]        │
-│                        │ ┌ ACTIVIDAD ──────────────────────┐ │
-│                        │ │ [12:00:01] [info] raiz: ...     │ │
-│                        │ └─────────────────────────────────┘ │
-│                        │ [Compilar] [Subir] [Cancelar] [Salir]│
+│                        │ PROBLEMAS 1 errores · p actividad   │
+│                        │ ✖ Practica1.cpp:12  expected ';'    │
+│                        │ [Compilar][Subir][Cancelar][Salir]  │
 └────────────────────────┴─────────────────────────────────────┘
+listo | Practica1.cpp | ? ayuda
 ```
 
 ## Que hace
 
 - Arbol de directorios bajo la carpeta desde la que arrancas: expandir,
   colapsar, filtrar por nombre y refrescar sin perder el estado.
+- **Editor externo**: `e` suspende la TUI y abre el archivo en `$VISUAL` /
+  `$EDITOR` (o `nano`). Al volver, refresca el arbol.
 - Compila con `arduino-cli` en un hilo aparte; la interfaz sigue respondiendo y
   el log se va viendo en vivo.
-- Sube el sketch seleccionado (compila y luego sube) y muestra el resultado.
+- **Panel de problemas**: parsea los errores y warnings del compilador, los
+  mapea de vuelta a tus archivos originales y `Enter` abre el editor en la linea
+  exacta.
+- **Tamano del sketch**: barras de flash y RAM con bytes, limite y porcentaje,
+  leidas de la salida de `arduino-cli`.
+- **Configuracion desde la UI** (`F2`): puerto, FQBN y baudios, con guardado
+  atomico en el INI. Ya no hace falta editar flags para cambiar de placa.
+- **Acciones de archivo** (`a`): editar, nuevo sketch desde plantilla,
+  duplicar, renombrar y borrar con confirmacion.
+- **Busqueda global** (`g`): texto en todos los `.ino/.cpp/.h/.md...`, con salto
+  a la linea.
+- Sube el sketch seleccionado (compila y luego sube); `s` ademas abre el monitor.
 - Panel con puerto, VID/PID, numero de serie, FQBN, permisos y errores de
   deteccion.
 - Monitor serie con selector de baudios. Se cierra solo antes de subir y se
@@ -48,6 +63,8 @@ que hoy vive copiado en `third_party/GuayabaTUIEngine` (ver
   # arduino:avr  1.8.6
   ```
 
+- Un editor de terminal (`nano`, `vim`, `micro`...). Para editores graficos
+  usa la variante que espera, por ejemplo `editor = code --wait`.
 - Tu usuario en el grupo `dialout` para abrir `/dev/ttyUSB*`:
 
   ```bash
@@ -73,10 +90,13 @@ Opciones:
 --fqbn FQBN           objetivo de arduino-cli
 --baud N              baudios del monitor (9600 por defecto)
 --arduino-cli RUTA    binario de arduino-cli
+--editor COMANDO      editor externo; pisa $VISUAL/$EDITOR
+--bell errors|off     campana al fallar (errors por defecto)
 --max-depth N         profundidad del arbol (4 por defecto)
 --show-hidden         incluye archivos ocultos
 --config ARCHIVO      INI de configuracion
 -h, --help
+--version
 ```
 
 Por defecto el FQBN es `arduino:avr:nano:cpu=atmega328old`, el bootloader viejo
@@ -88,19 +108,27 @@ del Nano. Para un Nano con bootloader nuevo usa
 | Tecla | Accion |
 |---|---|
 | `↑` `↓` | mover el cursor por el arbol |
-| `→` | expandir la carpeta |
-| `←` | colapsar; si ya esta colapsada, subir al padre |
-| `Enter` / doble clic | abrir/cerrar carpeta; elegir archivo |
-| `/` | ir al filtro de busqueda |
-| `Tab` | cambiar el foco entre arbol, filtro y botones |
-| `c` | compilar el archivo seleccionado |
+| `→` / `←` | expandir / colapsar; si esta colapsada, subir al padre |
+| `Enter` / doble clic | abrir/cerrar carpeta; elegir archivo; abrir problema |
+| `e` | editar el archivo seleccionado |
+| `c` | compilar |
 | `u` | compilar y subir |
+| `s` | compilar, subir y abrir el monitor |
+| `p` | alternar ACTIVIDAD / PROBLEMAS |
+| `Tab` / `Shift+Tab` | cambiar el foco |
+| `n` | nuevo sketch desde plantilla |
+| `a` | menu de acciones de archivo |
+| `g` | busqueda global |
+| `F2` | configuracion de puerto, placa y baudios |
+| `F1` o `?` | ayuda |
+| `/` | ir al filtro de busqueda |
 | `m` | abrir/cerrar el monitor serie |
 | `r` | reescanear el arbol conservando lo expandido |
-| `Esc` | salir del filtro y volver al arbol |
+| `Esc` | salir del filtro/overlay y volver al arbol |
 | `q` | salir |
 
-Los atajos `c/u/m/r/q` no se disparan mientras escribes en el filtro.
+Los atajos de letra no se disparan mientras escribes en el filtro o en un campo
+de texto.
 
 ## Configuracion
 
@@ -118,9 +146,29 @@ arduino_cli = arduino-cli
 baud = 9600
 max_depth = 4
 show_hidden = false
+
+# vacio = $VISUAL / $EDITOR / nano
+editor = nano
+
+# errors = campana al fallar; off = silencio
+bell = errors
 ```
 
-Los flags de la linea de comandos pisan el archivo.
+`F2` guarda estos valores (incluido el `root` actual) de forma atomica. Los
+flags de la linea de comandos siguen teniendo prioridad en el siguiente
+arranque; la TUI lo recuerda en el log.
+
+## Problemas y mapeo de lineas
+
+`arduino-cli` compila una copia en la cache, asi que los errores apuntan a
+`~/.cache/guayaba-arduino-tui/sketches/...`. La app traduce:
+
+- el `.ino` principal de la copia -> tu `.cpp` o `.ino` original;
+- las cabeceras copiadas -> la cabecera de tu carpeta;
+- los errores de librerias -> la ruta absoluta real.
+
+`Enter` sobre un problema abre el editor en esa linea. Si el editor no entiende
+`+N`, se abre el archivo y la linea queda anotada en ACTIVIDAD.
 
 ## Cache de sketches
 
@@ -143,9 +191,10 @@ cmake --build build-tests -j
 ./build-tests/guayaba_arduino_tests
 ```
 
-Cubren el parser JSON, la configuracion, el arbol (orden, expansion, filtro),
-los procesos (timeout y cancelacion), el monitor serie con un pty y la
-conversion de `.cpp` a sketch.
+Cubren el parser JSON, la configuracion y su guardado, el arbol (orden,
+expansion, filtro), los procesos (timeout y cancelacion), el monitor serie con
+un pty, la conversion de `.cpp` a sketch, el parser de errores y tamanos, las
+acciones de archivo, la busqueda y la construccion del comando del editor.
 
 ## Submodulo
 
@@ -164,5 +213,9 @@ existe, cae a `find_package(GuayabaTUIEngine)`.
 ## Limitaciones
 
 - Una sola raiz por ejecucion.
-- El FQBN y el puerto se eligen por configuracion o flags, no desde la TUI.
-- No edita archivos: selecciona, compila, sube y monitorea.
+- El editor es externo: la TUI no edita texto por si misma.
+- No hay autocompletado ni resaltado de sintaxis.
+- No administra librerias ni cores de Arduino.
+- `F2` cambia placa/puerto/baudios, pero no el `root` ni `arduino_cli`.
+- Los editores graficos necesitan `--wait` (por ejemplo `code --wait`); si no,
+  la TUI vuelve antes de que guardes.

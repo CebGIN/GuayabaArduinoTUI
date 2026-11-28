@@ -21,6 +21,18 @@ public:
     virtual void init() = 0;
     virtual void restore() = 0;
 
+    /*
+        Hands the terminal back to the process for a while, and takes it again
+        afterwards. Used by scenes that run an external program in the same
+        terminal (an editor, a pager): the frame loop is blocked while the child
+        runs, so nothing polls or draws in between.
+
+        The default is restore()/init(); a backend with extra state (the alternate
+        screen, mouse tracking) overrides them.
+    */
+    virtual void suspend() { restore(); }
+    virtual void resume() { init(); }
+
     // Output
     virtual void set_cursor_visible(bool visible) = 0;
     virtual void set_cursor_position(Vec2 pos) = 0;
