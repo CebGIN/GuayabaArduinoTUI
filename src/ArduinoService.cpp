@@ -10,9 +10,66 @@
 
 #include "Json.hpp"
 #include "Process.hpp"
+#include "Selection.hpp"
 #include "SketchRepository.hpp"
 
 namespace gatu {
+
+bool parse_board_list(const std::string& json,
+                      std::vector<DetectedPort>& ports,
+                      std::string* error) {
+    JsonValue document;
+    std::string parse_error;
+    if (!JsonValue::parse(json, document, &parse_error)) {
+        if (error != nullptr) *error = "respuesta de arduino-cli no es JSON: " + parse_error;
+        return false;
+    }
+
+    const JsonValue* detected = document.find("detected_ports");
+    if (detected == nullptr || !detected->is_array()) {
+        if (error != nullptr) *error = "arduino-cli board list no devolvio detected_ports";
+        return false;
+    }
+
+    std::vector<DetectedPort> parsed;
+    for (const JsonValue& entry : detected->items()) {
+        const JsonValue* port = entry.find("port");
+        if (port == nullptr || !port->is_object()) continue;
+
+        const std::string address = port->string_or("address");
+        if (address.empty()) continue;
+
+        DetectedPort candidate;
+        candidate.address = address;
+        candidate.label = port->string_or("label");
+        if (candidate.label.empty()) candidate.label = address;
+        candidate.protocol = port->string_or("protocol");
+        candidate.protocol_label = port->string_or("protocol_label");
+
+        if (const JsonValue* properties = port->find("properties");
+            properties != nullptr && properties->is_object()) {
+            candidate.vid = properties->string_or("vid");
+            candidate.pid = properties->string_or("pid");
+            candidate.serial = properties->string_or("serialNumber");
+        }
+
+        // arduino-cli pone matching_boards al mismo nivel que port; se acepta
+        // tambien dentro de port por si alguna version lo anida.
+        const JsonValue* matching = entry.find("matching_boards");
+        if (matching == nullptr || !matching->is_array() || matching->items().empty()) {
+            matching = port->find("matching_boards");
+        }
+        if (matching != nullptr && matching->is_array() && !matching->items().empty()) {
+            candidate.board_name = matching->items().front().string_or("name");
+            candidate.fqbn = matching->items().front().string_or("fqbn");
+        }
+
+        parsed.push_back(std::move(candidate));
+    }
+
+    ports = std::move(parsed);
+    return true;
+}
 
 namespace {
 
@@ -38,6 +95,7 @@ std::vector<fs::path> serial_candidates() {
 DetectedPort make_dev_port(const fs::path& path) {
     DetectedPort port;
     port.address = path.string();
+    port.label = port.address;
     port.protocol = "serial";
     port.protocol_label = "Puerto serie (/dev)";
     port.can_read = access(port.address.c_str(), R_OK) == 0;
@@ -53,12 +111,14 @@ BoardInfo detect_port_in_dev(const std::string& wanted) {
 
     const std::vector<fs::path> candidates = serial_candidates();
     for (const fs::path& candidate : candidates) info.ports.push_back(make_dev_port(candidate));
+    info.ports = order_ports(std::move(info.ports));
 
     DetectedPort chosen;
     bool found = false;
     if (!wanted.empty() && wanted != "auto") {
+        const PortChoice choice = choose_port(info.ports, wanted, SessionSelection{});
         for (const DetectedPort& port : info.ports) {
-            if (port.address == wanted) {
+            if (port.address == choice.port) {
                 chosen = port;
                 found = true;
                 break;
@@ -75,6 +135,9 @@ BoardInfo detect_port_in_dev(const std::string& wanted) {
     info.port = chosen.address;
     info.protocol = chosen.protocol;
     info.protocol_label = chosen.protocol_label;
+    info.vid = chosen.vid;
+    info.pid = chosen.pid;
+    info.serial = chosen.serial;
     info.can_read = chosen.can_read;
     info.can_write = chosen.can_write;
     if (!info.can_write) {
@@ -332,55 +395,34 @@ void ArduinoService::refresh_board() {
         return;
     }
 
-    JsonValue document;
     std::string parse_error;
-    if (!JsonValue::parse(result.output, document, &parse_error)) {
-        info.scan_error = "respuesta de arduino-cli no es JSON: " + parse_error;
+    if (!parse_board_list(result.output, info.ports, &parse_error)) {
+        info.scan_error = parse_error;
         state->set_board(info);
         return;
     }
 
-    const JsonValue* detected = document.find("detected_ports");
-    if (detected == nullptr || !detected->is_array()) {
-        info.scan_error = "arduino-cli board list no devolvio detected_ports";
-        state->set_board(info);
-        return;
+    for (DetectedPort& port : info.ports) {
+        port.can_read = access(port.address.c_str(), R_OK) == 0;
+        port.can_write = access(port.address.c_str(), W_OK) == 0;
     }
-
-    std::vector<const JsonValue*> port_objects;
-    for (const JsonValue& entry : detected->items()) {
-        const JsonValue* port = entry.find("port");
-        if (port == nullptr || !port->is_object()) continue;
-
-        const std::string address = port->string_or("address");
-        if (address.empty()) continue;
-
-        DetectedPort candidate;
-        candidate.address = address;
-        candidate.protocol = port->string_or("protocol");
-        candidate.protocol_label = port->string_or("protocol_label");
-        candidate.can_read = access(address.c_str(), R_OK) == 0;
-        candidate.can_write = access(address.c_str(), W_OK) == 0;
-
-        if (const JsonValue* matching = port->find("matching_boards");
-            matching != nullptr && matching->is_array() && !matching->items().empty()) {
-            candidate.board_name = matching->items().front().string_or("name");
-            candidate.fqbn = matching->items().front().string_or("fqbn");
-        }
-
-        info.ports.push_back(candidate);
-        port_objects.push_back(port);
-    }
+    info.ports = order_ports(std::move(info.ports));
 
     int chosen_index = -1;
     if (current.port != "auto" && !current.port.empty()) {
+        // El puerto explicito manda, pero si no aparece en board-list se cae
+        // al respaldo de /dev de abajo.
+        const PortChoice choice = choose_port(info.ports, current.port, SessionSelection{});
         for (int index = 0; index < static_cast<int>(info.ports.size()); ++index) {
-            if (info.ports[static_cast<std::size_t>(index)].address == current.port) {
+            if (info.ports[static_cast<std::size_t>(index)].address == choice.port) {
                 chosen_index = index;
                 break;
             }
         }
     } else {
+        // "auto" deja la eleccion final al picker de la UI; el escaner guarda
+        // como activo provisional el primer serial (o el primero) para mostrar
+        // datos de la placa.
         for (int index = 0; index < static_cast<int>(info.ports.size()); ++index) {
             if (info.ports[static_cast<std::size_t>(index)].protocol == "serial") {
                 chosen_index = index;
@@ -408,7 +450,6 @@ void ArduinoService::refresh_board() {
         return;
     }
 
-    const JsonValue* chosen = port_objects[static_cast<std::size_t>(chosen_index)];
     const DetectedPort& picked = info.ports[static_cast<std::size_t>(chosen_index)];
 
     info.present = true;
@@ -417,12 +458,9 @@ void ArduinoService::refresh_board() {
     info.protocol_label = picked.protocol_label;
     info.matching_board = picked.board_name;
     info.matching_fqbn = picked.fqbn;
-
-    if (const JsonValue* properties = chosen->find("properties")) {
-        info.vid = properties->string_or("vid");
-        info.pid = properties->string_or("pid");
-        info.serial = properties->string_or("serialNumber");
-    }
+    info.vid = picked.vid;
+    info.pid = picked.pid;
+    info.serial = picked.serial;
 
     info.can_read = picked.can_read;
     info.can_write = picked.can_write;

@@ -27,6 +27,7 @@ find_package(Threads REQUIRED)
 add_library(guayaba_arduino_core STATIC
     src/Json.cpp
     src/Config.cpp
+    src/Selection.cpp
     src/Process.cpp
     src/TreeModel.cpp
     src/SketchRepository.cpp
@@ -61,6 +62,7 @@ if(GUAYABA_ARDUINO_TUI_TESTS)
         tests/test_main.cpp
         tests/test_json.cpp
         tests/test_config.cpp
+        tests/test_selection.cpp
         tests/test_tree.cpp
         tests/test_process.cpp
         tests/test_serial.cpp

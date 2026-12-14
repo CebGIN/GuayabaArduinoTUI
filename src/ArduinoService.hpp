@@ -17,6 +17,15 @@ namespace gatu {
 namespace fs = std::filesystem;
 
 /*
+    Parsea la salida de `arduino-cli board list --format json` y devuelve un
+    DetectedPort por cada puerto valido (con vid/pid/serial/label y la placa
+    coincidente si existe). No consulta permisos ni ejecuta procesos.
+*/
+bool parse_board_list(const std::string& json,
+                      std::vector<DetectedPort>& ports,
+                      std::string* error = nullptr);
+
+/*
     Owns the arduino-cli integration.
 
     Two threads:
