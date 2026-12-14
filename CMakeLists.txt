@@ -39,6 +39,7 @@ add_library(guayaba_arduino_core STATIC
 )
 target_include_directories(guayaba_arduino_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(guayaba_arduino_core PUBLIC Threads::Threads)
+target_compile_options(guayaba_arduino_core PRIVATE -Wall -Wextra)
 
 add_executable(guayaba-arduino-tui
     src/main.cpp
@@ -50,6 +51,7 @@ target_link_libraries(guayaba-arduino-tui PRIVATE
     guayaba_arduino_core
     GuayabaTUIEngine::GuayabaTUIEngine
 )
+target_compile_options(guayaba-arduino-tui PRIVATE -Wall -Wextra)
 
 option(GUAYABA_ARDUINO_TUI_TESTS "Compila las pruebas headless de la app" OFF)
 
@@ -68,4 +70,5 @@ if(GUAYABA_ARDUINO_TUI_TESTS)
         tests/test_editor.cpp
     )
     target_link_libraries(guayaba_arduino_tests PRIVATE guayaba_arduino_core)
+    target_compile_options(guayaba_arduino_tests PRIVATE -Wall -Wextra)
 endif()
