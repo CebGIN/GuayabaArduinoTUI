@@ -13,10 +13,10 @@ cmake --build build -j
 ./build/guayaba-arduino-tui --root examples   # root defaults to CWD
 
 # Headless tests (separate build dir; build-* is gitignored)
-mkdir -p /tmp/opencode                        # tests hardcode temp dirs here
 cmake -S . -B build-tests -DGUAYABA_ARDUINO_TUI_TESTS=ON
 cmake --build build-tests -j
 ./build-tests/guayaba_arduino_tests
+ctest --test-dir build-tests --output-on-failure
 ```
 
 No CI, linter, formatter, or clang-tidy config exists. Build + tests are the gate.
@@ -27,7 +27,8 @@ No CI, linter, formatter, or clang-tidy config exists. Build + tests are the gat
 - A new test file must be registered in three places: `CMakeLists.txt` (tests
   target), `tests/tests.hpp` (`run_*_tests()` declaration), and `test_main.cpp`.
 - Tests are headless: no Arduino, `arduino-cli`, or display needed. `test_serial`
-  uses `openpty()`; other suites use `make_temp_dir()` under `/tmp/opencode`.
+  uses `openpty()`; other suites use `make_temp_dir()` under `$TMPDIR` (or the
+  system temp dir when unset). No manual temp dir setup is needed.
 - `third_party/GuayabaTUIEngine` has its own opt-in tests:
   `cmake -S . -B build-engine -DGUAYABA_BUILD_TESTS=ON` (one executable per
   suite, unlike the app tests).

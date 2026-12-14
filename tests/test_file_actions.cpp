@@ -21,7 +21,7 @@ std::string read_text(const fs::path& path) {
 } // namespace
 
 void run_file_actions_tests() {
-    const fs::path root = make_temp_dir("gatu-actions");
+    const fs::path root = make_temp_dir();
     std::string error;
 
     CHECK(gatu::is_valid_sketch_name("Blink2", &error));

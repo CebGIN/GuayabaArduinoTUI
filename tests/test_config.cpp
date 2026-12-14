@@ -6,7 +6,7 @@
 #include "Config.hpp"
 
 void run_config_tests() {
-    const fs::path directory = make_temp_dir("gatu-config");
+    const fs::path directory = make_temp_dir();
     const fs::path ini = directory / "config.ini";
 
     {

@@ -15,7 +15,7 @@ void write_text(const fs::path& path, const std::string& text) {
 } // namespace
 
 void run_search_tests() {
-    const fs::path root = make_temp_dir("gatu-search");
+    const fs::path root = make_temp_dir();
 
     write_text(root / "Practica1.cpp",
                "void setup() {\n"

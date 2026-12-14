@@ -21,7 +21,7 @@ std::string read_text(const fs::path& path) {
 } // namespace
 
 void run_sketch_tests() {
-    const fs::path workspace = make_temp_dir("gatu-sketch");
+    const fs::path workspace = make_temp_dir();
     const fs::path sources = workspace / "Arduino";
     const fs::path cache = workspace / "cache";
 

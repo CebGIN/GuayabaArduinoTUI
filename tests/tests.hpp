@@ -16,9 +16,11 @@ namespace fs = std::filesystem;
         }                                                                                 \
     } while (false)
 
-inline fs::path make_temp_dir(const std::string& prefix) {
-    std::string pattern = "/tmp/opencode/" + prefix + "-XXXXXX";
-    std::string buffer = pattern;
+inline fs::path make_temp_dir() {
+    const char* env = std::getenv("TMPDIR");
+    fs::path base = (env != nullptr && *env != '\0') ? fs::path(env)
+                                                     : fs::temp_directory_path();
+    std::string buffer = (base / "guayaba-test-XXXXXX").string();
     char* created = mkdtemp(buffer.data());
     if (created == nullptr) {
         std::cerr << "no se pudo crear el directorio temporal\n";

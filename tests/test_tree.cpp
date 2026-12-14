@@ -15,7 +15,7 @@ void touch(const fs::path& path) {
 } // namespace
 
 void run_tree_tests() {
-    const fs::path root = make_temp_dir("gatu-tree");
+    const fs::path root = make_temp_dir();
 
     touch(root / "Practicas" / "Practica1.cpp");
     touch(root / "Practicas" / "Practica2.cpp");

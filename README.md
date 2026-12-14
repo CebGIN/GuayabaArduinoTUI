@@ -194,7 +194,12 @@ o el `.ino`. Nunca se escribe en tu carpeta de origen.
 cmake -S . -B build-tests -DGUAYABA_ARDUINO_TUI_TESTS=ON
 cmake --build build-tests -j
 ./build-tests/guayaba_arduino_tests
+ctest --test-dir build-tests --output-on-failure
 ```
+
+Los tests crean sus directorios temporales en `$TMPDIR` (o en el directorio
+temporal del sistema si no esta definida); no hace falta preparar ninguna
+carpeta.
 
 Cubren el parser JSON, la configuracion y su guardado, el arbol (orden,
 expansion, filtro), los procesos (timeout y cancelacion), el monitor serie con
