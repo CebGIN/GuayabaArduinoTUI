@@ -6,7 +6,6 @@
 #include <ctime>
 #include <iomanip>
 #include <iostream>
-#include <iterator>
 #include <deque>
 #include <filesystem>
 #include <memory>
@@ -20,15 +19,17 @@
 
 #include "AppState.hpp"
 #include "ArduinoService.hpp"
-#include "BuildReport.hpp"
 #include "Config.hpp"
 #include "EditorLauncher.hpp"
 #include "EditorRunner.hpp"
 #include "FileActions.hpp"
 #include "Search.hpp"
-#include "SerialMonitor.hpp"
 #include "TreeModel.hpp"
+#include "Ui/MonitorPanel.hpp"
+#include "Ui/ProblemsPanel.hpp"
+#include "Ui/SettingsPanel.hpp"
 #include "Ui/TreeView.hpp"
+#include "Ui/UiCommon.hpp"
 
 namespace gatu {
 
@@ -38,7 +39,6 @@ namespace fs = std::filesystem;
 using namespace guayaba;
 
 constexpr int ACTIVITY_LINES = 800;
-constexpr int SERIAL_BAUDIOS[] = {9600, 19200, 38400, 57600, 115200};
 
 std::string timestamp() {
     const std::time_t now = std::time(nullptr);
@@ -78,111 +78,6 @@ std::string tail_lines(const std::string& text, int count) {
     return out;
 }
 
-void style_panel(PanelContainer& panel) {
-    StyleBox& box = panel.get_stylebox();
-    box.set_background_color("BLACK");
-    box.set_border_style(StyleBorder::ASCII);
-    box.set_border_width(1);
-    box.set_border_color(Color::from_name("BRIGHT_BLACK"));
-    box.set_content_margin(1, 0, 1, 0);
-}
-
-void style_button(Button& button, const std::string& normal, const std::string& hover,
-                  const std::string& text_color = "BLACK") {
-    button.get_stylebox(ButtonState::Normal).set_background_color(normal);
-    button.get_stylebox(ButtonState::Normal).set_content_margin(1, 0, 1, 0);
-    button.get_stylebox(ButtonState::Hover).set_background_color(hover);
-    button.get_stylebox(ButtonState::Hover).set_content_margin(1, 0, 1, 0);
-    button.get_stylebox(ButtonState::Pressed).set_background_color(hover);
-    button.get_stylebox(ButtonState::Pressed).set_content_margin(1, 0, 1, 0);
-    button.get_stylebox(ButtonState::Disabled).set_background_color("BRIGHT_BLACK");
-    button.get_stylebox(ButtonState::Disabled).set_content_margin(1, 0, 1, 0);
-
-    button.set_text_color(ButtonState::Normal, text_color);
-    button.set_text_color(ButtonState::Hover, text_color);
-    button.set_text_color(ButtonState::Pressed, text_color);
-    button.set_text_color(ButtonState::Disabled, "WHITE");
-}
-
-void style_line_edit(LineEdit& edit) {
-    StyleBox& box = edit.get_stylebox();
-    box.set_background_color("BLACK");
-    box.set_border_style(StyleBorder::ASCII);
-    box.set_border_width(1);
-    box.set_border_color(Color::from_name("BRIGHT_BLACK"));
-    box.set_content_margin(1, 0, 1, 0);
-    edit.set_text_color("WHITE");
-    edit.set_placeholder_color("BRIGHT_BLACK");
-}
-
-void style_list(ListView& list) {
-    StyleBox& box = list.get_stylebox();
-    box.set_background_color("BLACK");
-    box.set_border_style(StyleBorder::ASCII);
-    box.set_border_width(1);
-    box.set_border_color(Color::from_name("BRIGHT_BLACK"));
-    box.set_content_margin(0, 0, 0, 0);
-    list.set_text_color("WHITE");
-    list.set_selection_background_color("BLUE");
-    list.set_selection_text_color("BRIGHT_WHITE");
-}
-
-void style_scroll(ScrollView& view) {
-    StyleBox& box = view.get_stylebox();
-    box.set_background_color("BLACK");
-    box.set_border_style(StyleBorder::ASCII);
-    box.set_border_width(1);
-    box.set_border_color(Color::from_name("BRIGHT_BLACK"));
-    box.set_content_margin(1, 0, 1, 0);
-
-    view.get_track_stylebox().set_background_color("BRIGHT_BLACK");
-    view.get_handle_stylebox().set_background_color("WHITE");
-}
-
-struct FqbnOption {
-    std::string label;
-    std::string fqbn;
-};
-
-std::vector<FqbnOption> known_fqbns() {
-    return {
-        {"Nano (bootloader viejo)", "arduino:avr:nano:cpu=atmega328old"},
-        {"Nano (bootloader nuevo)", "arduino:avr:nano"},
-        {"Uno", "arduino:avr:uno"},
-        {"Mega 2560", "arduino:avr:mega"},
-        {"Leonardo", "arduino:avr:leonardo"},
-        {"Micro", "arduino:avr:micro"},
-    };
-}
-
-void append_unique(std::vector<std::string>& values, const std::string& value) {
-    if (value.empty()) return;
-    if (std::find(values.begin(), values.end(), value) == values.end()) {
-        values.push_back(value);
-    }
-}
-
-std::string usage_bar(long used, long maximum, int width = 10) {
-    if (used < 0 || maximum <= 0) return std::string(static_cast<std::size_t>(width), ' ');
-    const double fraction = std::min(1.0, static_cast<double>(used) / maximum);
-    int filled = static_cast<int>(fraction * width + 0.5);
-    filled = std::clamp(filled, 0, width);
-
-    std::string bar;
-    for (int index = 0; index < width; ++index) {
-        bar += index < filled ? "█" : "░";
-    }
-    return bar;
-}
-
-const char* memory_color(long used, long maximum) {
-    if (used < 0 || maximum <= 0) return "BRIGHT_BLACK";
-    const double fraction = static_cast<double>(used) / maximum;
-    if (fraction >= 0.90) return "BRIGHT_RED";
-    if (fraction >= 0.75) return "BRIGHT_YELLOW";
-    return "BRIGHT_GREEN";
-}
-
 std::string shorten_text(const std::string& text, std::size_t maximum) {
     if (text.size() <= maximum) return text;
     return text.substr(0, maximum - 3) + "...";
@@ -220,36 +115,66 @@ public:
           model(std::make_unique<TreeModel>(root_path, this->config.max_depth,
                                             this->config.show_hidden)) {
         service = std::make_unique<ArduinoService>(this->state, this->config);
-        baud_index = nearest_baud_index(this->config.baud);
+        monitor_panel = std::make_unique<MonitorPanel>(
+            *service, this->config.baud,
+            [this](const std::string& line) { log_line(line); },
+            [this] { update_status(); });
+
+        ProblemsPanel::Callbacks problems_callbacks;
+        problems_callbacks.log_line = [this](const std::string& line) { log_line(line); };
+        problems_callbacks.relative_display =
+            [this](const fs::path& path) { return relative_display(path); };
+        problems_callbacks.is_within_root =
+            [this](const fs::path& path) { return is_within_root(path); };
+        problems_callbacks.select_in_tree =
+            [this](const fs::path& path) { select_in_tree(path); };
+        problems_callbacks.open_in_editor =
+            [this](const fs::path& path, int line) { open_in_editor(path, line); };
+        problems_callbacks.focus_tree = [this] {
+            if (auto* view = tree.get()) view->grab_focus();
+        };
+        problems_panel = std::make_unique<ProblemsPanel>(std::move(problems_callbacks));
+
+        SettingsPanel::Callbacks settings_callbacks;
+        settings_callbacks.begin_overlay = [this] { begin_overlay(OverlayMode::Settings); };
+        settings_callbacks.close_overlay = [this] { close_overlay(); };
+        settings_callbacks.open_custom_fqbn =
+            [this](const std::string& title, const std::string& initial) {
+                open_text_overlay(TextPurpose::CustomFqbn, title, initial);
+            };
+        settings_callbacks.log_line = [this](const std::string& line) { log_line(line); };
+        settings_callbacks.current_baud_index =
+            [this] { return monitor_panel->current_baud_index(); };
+        settings_callbacks.set_baud_index =
+            [this](int index) { monitor_panel->set_baud_index(index); };
+        settings_callbacks.monitor_is_open = [this] { return monitor_panel->is_open(); };
+        settings_callbacks.stop_monitor = [this] { monitor_panel->stop(); };
+        settings_callbacks.start_monitor = [this] { monitor_panel->start(); };
+        settings_callbacks.refresh_status = [this] {
+            last_status_text.clear();
+            update_status();
+        };
+        settings_panel = std::make_unique<SettingsPanel>(*this->state, this->config, *service,
+                                                         std::move(settings_callbacks));
     }
 
     ~AppController() override {
-        monitor.stop();
+        if (monitor_panel) monitor_panel->stop();
     }
 
     void on_attached() override {
         background = node->get_node<PanelContainer>("bg");
         header = node->get_node<Label>("bg/main/header");
         board_label = node->get_node<Label>("bg/main/split/right/rightbox/board");
-        flash_label = node->get_node<Label>("bg/main/split/right/rightbox/flash");
-        ram_label = node->get_node<Label>("bg/main/split/right/rightbox/ram");
-        activity_title = node->get_node<Label>(
-            "bg/main/split/right/rightbox/activity_title");
         job_label = node->get_node<Label>("bg/main/split/right/rightbox/job");
         status_label = node->get_node<Label>("bg/main/status");
         activity_label = node->get_node<Label>(
             "bg/main/split/right/rightbox/activity/activity_label");
         activity_scroll = node->get_node<ScrollView>("bg/main/split/right/rightbox/activity");
-        problems = node->get_node<ListView>("bg/main/split/right/rightbox/problems");
 
         help_overlay = node->get_node<PanelContainer>("help_overlay");
         help_text = node->get_node<Label>("help_overlay/help_box/help_text");
         help_footer = node->get_node<Label>("help_overlay/help_box/help_footer");
-
-        settings_overlay = node->get_node<PanelContainer>("settings_overlay");
-        settings_list = node->get_node<ListView>("settings_overlay/settings_box/settings_list");
-        settings_footer =
-            node->get_node<Label>("settings_overlay/settings_box/settings_footer");
 
         search_overlay = node->get_node<PanelContainer>("search_overlay");
         search_query = node->get_node<LineEdit>("search_overlay/search_box/search_query");
@@ -279,11 +204,10 @@ public:
 
         filter = node->get_node<LineEdit>("bg/main/split/left/leftbox/filter");
         tree = node->get_node<TreeView>("bg/main/split/left/leftbox/tree");
+        monitor_panel->bind(*node);
+        problems_panel->bind(*node);
+        settings_panel->bind(*node);
 
-        monitor_button = node->get_node<Button>(
-            "bg/main/split/right/rightbox/monitor_row/monitor_button");
-        baud_button = node->get_node<Button>(
-            "bg/main/split/right/rightbox/monitor_row/baud_button");
         compile_button = node->get_node<Button>(
             "bg/main/split/right/rightbox/actions/compile_button");
         upload_button = node->get_node<Button>(
@@ -322,14 +246,14 @@ public:
         clicked(upload_button, &AppController::upload_selected);
         clicked(cancel_button, &AppController::cancel_job);
         clicked(quit_button, &AppController::quit);
-        clicked(monitor_button, &AppController::toggle_monitor);
-        clicked(baud_button, &AppController::cycle_baud);
+        clicked(monitor_panel->monitor_button_ref(), &AppController::toggle_monitor);
+        clicked(monitor_panel->baud_button_ref(), &AppController::cycle_baud);
 
-        if (auto* view = problems.get()) {
+        if (auto* view = problems_panel->list_ref().get()) {
             view->connect_script_signal("item_activated", this,
                                         &AppController::on_problem_activated);
         }
-        if (auto* view = settings_list.get()) {
+        if (auto* view = settings_panel->list_ref().get()) {
             view->connect_script_signal("item_activated", this,
                                         &AppController::on_settings_activated);
         }
@@ -384,7 +308,7 @@ public:
         if (refresh_accumulator < 0.1) return;
         refresh_accumulator = 0.0;
 
-        drain_serial();
+        monitor_panel->drain();
         refresh_from_shared();
         update_header_status_expiry();
         update_status();
@@ -409,10 +333,10 @@ public:
             case Key::N: open_new_sketch(); break;
             case Key::A: open_actions(); break;
             case Key::G: open_search(); break;
-            case Key::P: toggle_problems(); break;
+            case Key::P: problems_panel->toggle_problems(); break;
             case Key::Q: quit(); break;
             case Key::F1: open_help(); break;
-            case Key::F2: open_settings(); break;
+            case Key::F2: settings_panel->open(); break;
             case Key::TAB:
                 if (event.shift) {
                     FocusManager::get_instance().focus_prev();
@@ -424,8 +348,7 @@ public:
                 if (auto* edit = filter.get(); edit != nullptr && edit->is_focused()) {
                     edit->release_focus();
                     if (auto* view = tree.get()) view->grab_focus();
-                } else if (auto* view = problems.get();
-                           view != nullptr && view->is_focused()) {
+                } else if (problems_panel->list_is_focused()) {
                     if (auto* tree_view = tree.get()) tree_view->grab_focus();
                 }
                 break;
@@ -450,24 +373,19 @@ private:
 
     std::unique_ptr<TreeModel> model;
     std::unique_ptr<ArduinoService> service;
-    SerialMonitor monitor;
-    int baud_index = 0;
+    std::unique_ptr<MonitorPanel> monitor_panel;
+    std::unique_ptr<ProblemsPanel> problems_panel;
+    std::unique_ptr<SettingsPanel> settings_panel;
 
     NodeRef<PanelContainer> background;
     NodeRef<Label> header;
     NodeRef<Label> board_label;
-    NodeRef<Label> flash_label;
-    NodeRef<Label> ram_label;
-    NodeRef<Label> activity_title;
     NodeRef<Label> job_label;
     NodeRef<Label> status_label;
     NodeRef<Label> activity_label;
     NodeRef<ScrollView> activity_scroll;
-    NodeRef<ListView> problems;
     NodeRef<LineEdit> filter;
     NodeRef<TreeView> tree;
-    NodeRef<Button> monitor_button;
-    NodeRef<Button> baud_button;
     NodeRef<Button> compile_button;
     NodeRef<Button> upload_button;
     NodeRef<Button> cancel_button;
@@ -476,10 +394,6 @@ private:
     NodeRef<PanelContainer> help_overlay;
     NodeRef<Label> help_text;
     NodeRef<Label> help_footer;
-
-    NodeRef<PanelContainer> settings_overlay;
-    NodeRef<ListView> settings_list;
-    NodeRef<Label> settings_footer;
 
     NodeRef<PanelContainer> search_overlay;
     NodeRef<LineEdit> search_query;
@@ -512,26 +426,14 @@ private:
     std::string last_board_text;
     std::string last_job_text;
     std::string last_status_text;
-    std::string last_monitor_error;
     std::uint64_t last_job_generation = 0;
     JobState last_job_state = JobState::Idle;
-    bool resume_monitor_after_job = false;
-    bool force_monitor_after_job = false;
 
     OverlayMode overlay = OverlayMode::None;
     TextPurpose text_purpose = TextPurpose::Rename;
     fs::path pending_path;
 
     std::string active_editor;
-    std::vector<Diagnostic> diagnostics;
-    bool problems_visible = false;
-    BuildReport last_report;
-
-    std::string settings_port;
-    std::string settings_fqbn;
-    int settings_baud_index = 0;
-    std::vector<std::string> settings_port_options;
-    std::vector<FqbnOption> settings_fqbn_options;
 
     std::vector<SearchHit> search_hits;
     std::vector<std::string> action_ids;
@@ -542,21 +444,6 @@ private:
     std::chrono::steady_clock::time_point header_status_until;
     std::string header_status;
     const char* header_status_color = "BRIGHT_CYAN";
-
-    static int nearest_baud_index(int baud) {
-        int best = 0;
-        int best_distance = -1;
-        for (int index = 0; index < static_cast<int>(std::size(SERIAL_BAUDIOS)); ++index) {
-            const int distance = std::abs(SERIAL_BAUDIOS[index] - baud);
-            if (best_distance < 0 || distance < best_distance) {
-                best = index;
-                best_distance = distance;
-            }
-        }
-        return best;
-    }
-
-    int current_baud() const { return SERIAL_BAUDIOS[baud_index]; }
 
     bool selected_is_file() const {
         return !selected_path.empty() && fs::is_regular_file(selected_path);
@@ -742,14 +629,7 @@ private:
             return;
         }
 
-        if (monitor.is_open()) {
-            monitor.stop();
-            resume_monitor_after_job = true;
-            log_line("[monitor] cerrado para subir");
-        } else {
-            resume_monitor_after_job = false;
-        }
-        force_monitor_after_job = force_monitor;
+        monitor_panel->close_for_upload(force_monitor);
 
         service->start_upload(selected_path, port);
     }
@@ -761,63 +641,15 @@ private:
     }
 
     void quit() {
-        monitor.stop();
+        monitor_panel->stop();
         SceneManager::get_instance().stop_running();
     }
 
     // --- Monitor ------------------------------------------------------------
 
-    void start_monitor() {
-        if (monitor.is_open()) return;
+    void toggle_monitor() { monitor_panel->toggle(); }
 
-        const std::string port = service->effective_port();
-        if (port.empty()) {
-            log_line("[!] no hay puerto para el monitor");
-            return;
-        }
-
-        std::string error;
-        if (!monitor.start(port, current_baud(), &error)) {
-            log_line("[!] " + error);
-            last_monitor_error = monitor.last_error();
-            return;
-        }
-
-        log_line("[monitor] " + port + " a " + std::to_string(current_baud())
-                 + " baudios (la placa se reinicia al abrir)");
-    }
-
-    void toggle_monitor() {
-        if (monitor.is_open()) {
-            monitor.stop();
-            log_line("[monitor] cerrado");
-        } else {
-            start_monitor();
-        }
-    }
-
-    void cycle_baud() {
-        baud_index = (baud_index + 1) % static_cast<int>(std::size(SERIAL_BAUDIOS));
-
-        if (monitor.is_open()) {
-            monitor.stop();
-            start_monitor();
-        }
-        update_status();
-    }
-
-    void drain_serial() {
-        const std::deque<std::string> lines = monitor.take_lines();
-        for (const std::string& line : lines) log_line("  " + line);
-
-        if (!monitor.is_open()) {
-            const std::string error = monitor.last_error();
-            if (!error.empty() && error != last_monitor_error) {
-                log_line("[!] monitor: " + error);
-                last_monitor_error = error;
-            }
-        }
-    }
+    void cycle_baud() { monitor_panel->cycle_baud(); }
 
     // --- Overlays -----------------------------------------------------------
 
@@ -862,9 +694,7 @@ private:
 
     void set_overlay_panels_visible(OverlayMode mode) {
         if (auto* panel = help_overlay.get()) panel->set_visible(mode == OverlayMode::Help);
-        if (auto* panel = settings_overlay.get()) {
-            panel->set_visible(mode == OverlayMode::Settings);
-        }
+        settings_panel->set_overlay_visible(mode == OverlayMode::Settings);
         if (auto* panel = search_overlay.get()) {
             panel->set_visible(mode == OverlayMode::Search);
         }
@@ -891,10 +721,8 @@ private:
         overlay = OverlayMode::None;
         set_overlay_panels_visible(OverlayMode::None);
         if (auto* panel = background.get()) panel->set_visible(true);
-        if (problems_visible && problems.get() != nullptr) {
-            problems->grab_focus();
-        } else if (auto* view = tree.get()) {
-            view->grab_focus();
+        if (!problems_panel->focus_if_visible()) {
+            if (auto* view = tree.get()) view->grab_focus();
         }
         update_status();
     }
@@ -948,7 +776,7 @@ private:
 
         if (event.key == Key::ESCAPE || event.key == Key::Q) {
             if (overlay == OverlayMode::Text && text_purpose == TextPurpose::CustomFqbn) {
-                show_settings_screen();
+                settings_panel->show_screen();
                 return;
             }
             close_overlay();
@@ -970,9 +798,9 @@ private:
 
             case OverlayMode::Settings:
                 if (event.key == Key::LEFT) {
-                    settings_cycle(-1);
+                    settings_panel->cycle(-1);
                 } else if (event.key == Key::RIGHT) {
-                    settings_cycle(1);
+                    settings_panel->cycle(1);
                 }
                 break;
 
@@ -989,180 +817,8 @@ private:
 
     // --- Settings -----------------------------------------------------------
 
-    void build_settings_options() {
-        settings_port_options.clear();
-        settings_port_options.push_back("auto");
-
-        const BoardInfo board = state->board_snapshot();
-        for (const DetectedPort& port : board.ports) {
-            append_unique(settings_port_options, port.address);
-        }
-        if (settings_port != "auto") append_unique(settings_port_options, settings_port);
-
-        settings_fqbn_options = known_fqbns();
-        if (!board.matching_fqbn.empty()) {
-            const bool already = std::any_of(
-                settings_fqbn_options.begin(), settings_fqbn_options.end(),
-                [&](const FqbnOption& option) { return option.fqbn == board.matching_fqbn; });
-            if (!already) {
-                const std::string label = board.matching_board.empty()
-                    ? board.matching_fqbn
-                    : board.matching_board;
-                settings_fqbn_options.push_back({label, board.matching_fqbn});
-            }
-        }
-
-        const bool known = std::any_of(
-            settings_fqbn_options.begin(), settings_fqbn_options.end(),
-            [&](const FqbnOption& option) { return option.fqbn == settings_fqbn; });
-        if (!known) settings_fqbn_options.push_back({"Personalizado", settings_fqbn});
-
-        const int baud_count = static_cast<int>(std::size(SERIAL_BAUDIOS));
-        settings_baud_index = std::clamp(settings_baud_index, 0, baud_count - 1);
-    }
-
-    std::string port_label(const std::string& port) const {
-        if (port == "auto") {
-            const BoardInfo board = state->board_snapshot();
-            if (!board.port.empty()) return "auto (" + board.port + ")";
-            return "auto (sin puerto detectado)";
-        }
-        return port;
-    }
-
-    std::string fqbn_label(const std::string& fqbn) const {
-        for (const FqbnOption& option : settings_fqbn_options) {
-            if (option.fqbn == fqbn) return option.label + "  [" + option.fqbn + "]";
-        }
-        return fqbn;
-    }
-
-    void rebuild_settings_items(int select_row) {
-        std::vector<std::string> items;
-        items.push_back("Puerto   : " + port_label(settings_port));
-        items.push_back("Placa    : " + fqbn_label(settings_fqbn));
-        items.push_back("Baudios  : "
-                        + std::to_string(SERIAL_BAUDIOS[settings_baud_index]));
-        items.push_back("FQBN personalizado...");
-        items.push_back("Guardar y aplicar");
-
-        if (auto* list = settings_list.get()) {
-            list->set_items(std::move(items));
-            if (select_row >= 0) list->set_selected(select_row);
-        }
-    }
-
-    void show_settings_screen() {
-        begin_overlay(OverlayMode::Settings);
-        rebuild_settings_items(0);
-        if (auto* list = settings_list.get()) list->grab_focus();
-        if (auto* label = settings_footer.get()) {
-            label->set_text("up/down fila   left/right cambiar   Enter elegir   Esc cancelar");
-            label->set_text_color("BRIGHT_BLACK");
-        }
-    }
-
-    void open_settings() {
-        settings_port = config.port;
-        settings_fqbn = config.fqbn;
-        settings_baud_index = baud_index;
-        build_settings_options();
-        show_settings_screen();
-    }
-
-    void settings_cycle(int delta) {
-        if (delta == 0 || settings_list.get() == nullptr) return;
-        const int row = settings_list->selected();
-
-        if (row == 0) {
-            const int count = static_cast<int>(settings_port_options.size());
-            if (count == 0) return;
-            int index = 0;
-            for (int i = 0; i < count; ++i) {
-                if (settings_port_options[static_cast<std::size_t>(i)] == settings_port) {
-                    index = i;
-                    break;
-                }
-            }
-            index = (index + delta + count) % count;
-            settings_port = settings_port_options[static_cast<std::size_t>(index)];
-        } else if (row == 1) {
-            const int count = static_cast<int>(settings_fqbn_options.size());
-            if (count == 0) return;
-            int index = 0;
-            for (int i = 0; i < count; ++i) {
-                if (settings_fqbn_options[static_cast<std::size_t>(i)].fqbn == settings_fqbn) {
-                    index = i;
-                    break;
-                }
-            }
-            index = (index + delta + count) % count;
-            settings_fqbn = settings_fqbn_options[static_cast<std::size_t>(index)].fqbn;
-        } else if (row == 2) {
-            const int count = static_cast<int>(std::size(SERIAL_BAUDIOS));
-            settings_baud_index = (settings_baud_index + delta + count) % count;
-        } else {
-            return;
-        }
-
-        rebuild_settings_items(row);
-    }
-
     void on_settings_activated(int index) {
-        if (index == 3) {
-            open_text_overlay(TextPurpose::CustomFqbn, "FQBN PERSONALIZADO",
-                              settings_fqbn);
-            return;
-        }
-        if (index == 4) {
-            apply_settings();
-            return;
-        }
-        settings_cycle(1);
-    }
-
-    void apply_settings() {
-        if (service->busy()) {
-            log_line("[!] espera a que termine el trabajo en curso");
-            if (auto* label = settings_footer.get()) {
-                label->set_text("hay un trabajo en curso; cancela o espera");
-                label->set_text_color("BRIGHT_RED");
-            }
-            return;
-        }
-
-        const std::string old_port = config.port;
-        const int old_baud = config.baud;
-
-        config.port = settings_port;
-        config.fqbn = settings_fqbn;
-        config.baud = SERIAL_BAUDIOS[settings_baud_index];
-        baud_index = settings_baud_index;
-
-        service->set_port(config.port);
-        service->set_fqbn(config.fqbn);
-
-        if (monitor.is_open() && (old_port != config.port || old_baud != config.baud)) {
-            monitor.stop();
-            log_line("[monitor] reiniciando con la nueva configuracion");
-            start_monitor();
-        }
-
-        std::string error;
-        const std::string path = config.config_path.empty() ? default_config_path()
-                                                            : config.config_path;
-        if (save_config(path, config, &error)) {
-            log_line("[config] guardado en " + path);
-        } else {
-            log_line("[!] " + error);
-        }
-
-        log_line("[config] puerto=" + config.port + "  fqbn=" + config.fqbn
-                 + "  baud=" + std::to_string(config.baud));
-        close_overlay();
-        service->rescan_now();
-        last_status_text.clear();
-        update_status();
+        settings_panel->activate(index);
     }
 
     // --- Search -------------------------------------------------------------
@@ -1336,8 +992,7 @@ private:
                 }
                 return;
             }
-            settings_fqbn = value;
-            show_settings_screen();
+            settings_panel->set_custom_fqbn(value);
             return;
         }
 
@@ -1450,148 +1105,8 @@ private:
 
     // --- Problems -----------------------------------------------------------
 
-    void update_activity_title() {
-        if (auto* label = activity_title.get()) {
-            if (problems_visible) {
-                const int errors = last_report.error_count();
-                const int warnings = last_report.warning_count();
-                label->set_text("PROBLEMAS  " + std::to_string(errors) + " errores, "
-                                + std::to_string(warnings) + " avisos  · p actividad");
-                label->set_text_color("BRIGHT_RED");
-            } else {
-                std::string text = "ACTIVIDAD";
-                if (!diagnostics.empty()) {
-                    text += " · p problemas (" + std::to_string(diagnostics.size())
-                        + ")";
-                }
-                label->set_text(text);
-                label->set_text_color("BRIGHT_YELLOW");
-            }
-        }
-    }
-
-    void set_problems_visible(bool visible) {
-        const bool had_problem_focus = problems.get() != nullptr
-            && problems->is_focused();
-        problems_visible = visible && !diagnostics.empty();
-        if (auto* view = activity_scroll.get()) view->set_visible(!problems_visible);
-        if (auto* list = problems.get()) list->set_visible(problems_visible);
-        update_activity_title();
-
-        if (!problems_visible && had_problem_focus) {
-            if (auto* view = tree.get()) view->grab_focus();
-        }
-    }
-
-    void toggle_problems() {
-        if (problems_visible) {
-            set_problems_visible(false);
-            if (auto* view = tree.get()) view->grab_focus();
-            return;
-        }
-        if (diagnostics.empty()) {
-            log_line("[info] no hay problemas todavia");
-            return;
-        }
-        set_problems_visible(true);
-        if (auto* list = problems.get()) list->grab_focus();
-    }
-
-    void rebuild_problem_items() {
-        std::vector<std::string> items;
-        items.reserve(diagnostics.size());
-        for (const Diagnostic& item : diagnostics) {
-            const char* icon = item.severity == DiagnosticSeverity::Error
-                ? "✖ "
-                : (item.severity == DiagnosticSeverity::Warning ? "! " : "· ");
-            items.push_back(std::string(icon) + relative_display(item.file) + ":"
-                            + std::to_string(item.line) + "  " + item.message);
-        }
-
-        if (auto* list = problems.get()) {
-            list->set_items(std::move(items));
-            if (!diagnostics.empty() && list->selected() < 0) list->set_selected(0);
-            for (int index = 0; index < static_cast<int>(diagnostics.size()); ++index) {
-                const Diagnostic& item = diagnostics[static_cast<std::size_t>(index)];
-                list->set_item_color(
-                    index, Color::from_name(item.severity == DiagnosticSeverity::Error
-                                                ? "BRIGHT_RED"
-                                                : (item.severity == DiagnosticSeverity::Warning
-                                                       ? "BRIGHT_YELLOW"
-                                                       : "BRIGHT_BLACK")));
-            }
-        }
-    }
-
     void on_problem_activated(int index) {
-        if (index < 0 || index >= static_cast<int>(diagnostics.size())) return;
-        const Diagnostic item = diagnostics[static_cast<std::size_t>(index)];
-
-        if (fs::exists(item.file)) {
-            std::error_code code;
-            if (fs::is_regular_file(item.file, code) && !code) {
-                if (is_within_root(item.file)) select_in_tree(item.file);
-                open_in_editor(item.file, item.line);
-                return;
-            }
-        }
-
-        log_line("[!] no encuentro " + item.file.string());
-    }
-
-    void update_memory_labels(const MemoryUse& memory) {
-        if (!memory.known || memory.flash_used < 0) {
-            if (auto* label = flash_label.get()) label->set_visible(false);
-            if (auto* label = ram_label.get()) label->set_visible(false);
-            return;
-        }
-
-        if (auto* label = flash_label.get()) {
-            std::ostringstream text;
-            text << "FLASH  [" << usage_bar(memory.flash_used, memory.flash_max) << "]  "
-                 << memory.flash_used << "/" << memory.flash_max << " B";
-            if (memory.flash_max > 0) {
-                text << "  "
-                     << static_cast<int>(100.0 * memory.flash_used / memory.flash_max + 0.5)
-                     << "%";
-            }
-            label->set_text(text.str());
-            label->set_text_color(memory_color(memory.flash_used, memory.flash_max));
-            label->set_visible(true);
-        }
-
-        if (memory.ram_used >= 0) {
-            if (auto* label = ram_label.get()) {
-                std::ostringstream text;
-                text << "RAM    [" << usage_bar(memory.ram_used, memory.ram_max) << "]  "
-                     << memory.ram_used << "/" << memory.ram_max << " B";
-                if (memory.ram_max > 0) {
-                    text << "  "
-                         << static_cast<int>(100.0 * memory.ram_used / memory.ram_max + 0.5)
-                         << "%";
-                }
-                label->set_text(text.str());
-                label->set_text_color(memory_color(memory.ram_used, memory.ram_max));
-                label->set_visible(true);
-            }
-        } else if (auto* label = ram_label.get()) {
-            label->set_visible(false);
-        }
-    }
-
-    void apply_build_report(const JobInfo& job) {
-        last_report = parse_build_output(job.log, job.prepared_dir, job.source_path);
-        diagnostics = last_report.diagnostics;
-        rebuild_problem_items();
-        update_memory_labels(last_report.memory);
-
-        if (job.state == JobState::Failed && !diagnostics.empty()) {
-            set_problems_visible(true);
-            if (auto* list = problems.get()) list->grab_focus();
-        } else {
-            set_problems_visible(false);
-        }
-        update_activity_title();
+        problems_panel->on_problem_activated(index);
     }
 
     // --- Editor -------------------------------------------------------------
@@ -1734,12 +1249,7 @@ private:
                 if (job.state == JobState::Running) {
                     job_started_at = std::chrono::steady_clock::now();
                     job_timer_running = true;
-                    diagnostics.clear();
-                    last_report = BuildReport{};
-                    rebuild_problem_items();
-                    update_memory_labels(MemoryUse{});
-                    set_problems_visible(false);
-                    update_activity_title();
+                    problems_panel->reset_for_job();
                     header_status.clear();
                     header_status_color = "BRIGHT_CYAN";
                     refresh_header();
@@ -1777,13 +1287,9 @@ private:
                             break;
                     }
 
-                    apply_build_report(job);
+                    problems_panel->apply_build_report(job);
 
-                    const bool reopen = resume_monitor_after_job
-                        || (force_monitor_after_job && job.state == JobState::Success);
-                    if (reopen) start_monitor();
-                    resume_monitor_after_job = false;
-                    force_monitor_after_job = false;
+                    monitor_panel->finish_job(job.state == JobState::Success);
                 }
 
                 last_job_state = job.state;
@@ -1807,12 +1313,7 @@ private:
         if (auto* button = upload_button.get()) button->set_disabled(busy);
         if (auto* button = cancel_button.get()) button->set_disabled(!busy);
 
-        if (auto* button = monitor_button.get()) {
-            button->set_text(monitor.is_open() ? "Cerrar monitor" : "Abrir monitor");
-        }
-        if (auto* button = baud_button.get()) {
-            button->set_text("Baud: " + std::to_string(current_baud()));
-        }
+        monitor_panel->refresh_buttons();
     }
 
     void update_status() {
@@ -1879,7 +1380,7 @@ std::unique_ptr<Node> build_scene(std::shared_ptr<SharedState> state, const Conf
     // Left: the directory tree and its filter.
     NodeRef<PanelContainer> left = split->add_child<PanelContainer>("left", Vec2{0, 0});
     left->set_anchor_preset(AnchorPreset::FullRect);
-    style_panel(*left.get());
+    ui::style_panel(*left.get());
 
     NodeRef<VBox> left_column = left->add_child<VBox>("leftbox", Vec2{0, 0});
     left_column->set_anchor_preset(AnchorPreset::FullRect);
@@ -1898,16 +1399,16 @@ std::unique_ptr<Node> build_scene(std::shared_ptr<SharedState> state, const Conf
     filter->set_anchor_left(0.0f);
     filter->set_anchor_right(1.0f);
     filter->set_grow_x(Grow::Both);
-    style_line_edit(*filter.get());
+    ui::style_line_edit(*filter.get());
 
     NodeRef<TreeView> tree = left_column->add_child<TreeView>("tree", Vec2{0, 0});
     tree->set_anchor_preset(AnchorPreset::FullRect);
-    style_list(*tree.get());
+    ui::style_list(*tree.get());
 
     // Right: board information, monitor, job log and actions.
     NodeRef<PanelContainer> right = split->add_child<PanelContainer>("right", Vec2{0, 0});
     right->set_anchor_preset(AnchorPreset::FullRect);
-    style_panel(*right.get());
+    ui::style_panel(*right.get());
 
     NodeRef<VBox> right_column = right->add_child<VBox>("rightbox", Vec2{0, 0});
     right_column->set_anchor_preset(AnchorPreset::FullRect);
@@ -1928,35 +1429,9 @@ std::unique_ptr<Node> build_scene(std::shared_ptr<SharedState> state, const Conf
     board->set_anchor_right(1.0f);
     board->set_grow_x(Grow::Both);
 
-    auto add_memory_label = [&](const std::string& name) {
-        NodeRef<Label> label = right_column->add_child<Label>(name, Vec2{0, 0});
-        label->set_fit_content(true);
-        label->set_anchor_left(0.0f);
-        label->set_anchor_right(1.0f);
-        label->set_grow_x(Grow::Both);
-        label->set_visible(false);
-        return label;
-    };
-    add_memory_label("flash");
-    add_memory_label("ram");
+    ProblemsPanel::build_memory_widgets(right_column);
 
-    NodeRef<HBox> monitor_row = right_column->add_child<HBox>("monitor_row", Vec2{0, 0});
-    monitor_row->set_separation(2);
-    monitor_row->set_content_alignment(ContentAlignment::Begin);
-    monitor_row->set_anchor_left(0.0f);
-    monitor_row->set_anchor_right(1.0f);
-    monitor_row->set_grow_x(Grow::Both);
-
-    NodeRef<Button> monitor_button =
-        monitor_row->add_child<Button>("monitor_button", Vec2{0, 0});
-    monitor_button->set_anchor_preset(AnchorPreset::TopLeft);
-    monitor_button->set_text("Abrir monitor");
-    style_button(*monitor_button.get(), "BLUE", "BRIGHT_BLUE", "BLACK");
-
-    NodeRef<Button> baud_button = monitor_row->add_child<Button>("baud_button", Vec2{0, 0});
-    baud_button->set_anchor_preset(AnchorPreset::TopLeft);
-    baud_button->set_text("Baud: 9600");
-    style_button(*baud_button.get(), "BLUE", "BRIGHT_BLUE", "BLACK");
+    MonitorPanel::build_widgets(right_column);
 
     NodeRef<Label> activity_title =
         right_column->add_child<Label>("activity_title", Vec2{0, 0});
@@ -1970,7 +1445,7 @@ std::unique_ptr<Node> build_scene(std::shared_ptr<SharedState> state, const Conf
     NodeRef<ScrollView> activity = right_column->add_child<ScrollView>("activity", Vec2{0, 0});
     activity->set_anchor_preset(AnchorPreset::FullRect);
     activity->set_grow_y(Grow::Both);
-    style_scroll(*activity.get());
+    ui::style_scroll(*activity.get());
 
     NodeRef<Label> activity_label = activity->add_child<Label>("activity_label", Vec2{0, 0});
     activity_label->set_anchor_preset(AnchorPreset::FullRect);
@@ -1978,11 +1453,7 @@ std::unique_ptr<Node> build_scene(std::shared_ptr<SharedState> state, const Conf
     activity_label->set_text_color("WHITE");
     activity_label->set_background_color("BLACK");
 
-    NodeRef<ListView> problems = right_column->add_child<ListView>("problems", Vec2{0, 0});
-    problems->set_anchor_preset(AnchorPreset::FullRect);
-    problems->set_grow_y(Grow::Both);
-    problems->set_visible(false);
-    style_list(*problems.get());
+    ProblemsPanel::build_problem_list(right_column);
 
     NodeRef<Label> job = right_column->add_child<Label>("job", Vec2{0, 0});
     job->set_anchor_left(0.0f);
@@ -2003,23 +1474,23 @@ std::unique_ptr<Node> build_scene(std::shared_ptr<SharedState> state, const Conf
     NodeRef<Button> compile_button = actions->add_child<Button>("compile_button", Vec2{0, 0});
     compile_button->set_anchor_preset(AnchorPreset::TopLeft);
     compile_button->set_text("Compilar");
-    style_button(*compile_button.get(), "GREEN", "BRIGHT_GREEN", "BLACK");
+    ui::style_button(*compile_button.get(), "GREEN", "BRIGHT_GREEN", "BLACK");
 
     NodeRef<Button> upload_button = actions->add_child<Button>("upload_button", Vec2{0, 0});
     upload_button->set_anchor_preset(AnchorPreset::TopLeft);
     upload_button->set_text("Subir");
-    style_button(*upload_button.get(), "BLUE", "BRIGHT_BLUE", "BLACK");
+    ui::style_button(*upload_button.get(), "BLUE", "BRIGHT_BLUE", "BLACK");
 
     NodeRef<Button> cancel_button = actions->add_child<Button>("cancel_button", Vec2{0, 0});
     cancel_button->set_anchor_preset(AnchorPreset::TopLeft);
     cancel_button->set_text("Cancelar");
-    style_button(*cancel_button.get(), "RED", "BRIGHT_RED", "BLACK");
+    ui::style_button(*cancel_button.get(), "RED", "BRIGHT_RED", "BLACK");
     cancel_button->set_disabled(true);
 
     NodeRef<Button> quit_button = actions->add_child<Button>("quit_button", Vec2{0, 0});
     quit_button->set_anchor_preset(AnchorPreset::TopLeft);
     quit_button->set_text("Salir");
-    style_button(*quit_button.get(), "BRIGHT_BLACK", "WHITE", "WHITE");
+    ui::style_button(*quit_button.get(), "BRIGHT_BLACK", "WHITE", "WHITE");
 
     NodeRef<Label> status = main->add_child<Label>("status", Vec2{0, 0});
     status->set_custom_minimum_size({0, 1});
@@ -2031,61 +1502,10 @@ std::unique_ptr<Node> build_scene(std::shared_ptr<SharedState> state, const Conf
 
     // --- Overlays -----------------------------------------------------------
 
-    auto make_overlay = [&](const std::string& name) {
-        NodeRef<PanelContainer> panel = scene->add_child<PanelContainer>(name, Vec2{0, 0});
-        panel->set_anchor_preset(AnchorPreset::FullRect);
-        StyleBox& box = panel->get_stylebox();
-        box.set_background_color("BLACK");
-        box.set_border_style(StyleBorder::ASCII);
-        box.set_border_width(1);
-        box.set_border_color(Color::from_name("BRIGHT_BLACK"));
-        box.set_content_margin(1, 1, 1, 1);
-        panel->set_visible(false);
-        return panel;
-    };
-
-    auto make_box = [](NodeRef<PanelContainer>& panel, const std::string& name) {
-        NodeRef<VBox> box = panel->add_child<VBox>(name, Vec2{0, 0});
-        box->set_anchor_preset(AnchorPreset::FullRect);
-        box->set_separation(1);
-        box->set_content_alignment(ContentAlignment::Begin);
-        return box;
-    };
-
-    auto add_title = [](NodeRef<VBox>& box, const std::string& name,
-                        const std::string& text) {
-        NodeRef<Label> label = box->add_child<Label>(name, Vec2{0, 0});
-        label->set_fit_content(true);
-        label->set_anchor_left(0.0f);
-        label->set_anchor_right(1.0f);
-        label->set_grow_x(Grow::Both);
-        label->set_text(text);
-        label->set_text_color("BRIGHT_YELLOW");
-    };
-
-    auto add_footer = [](NodeRef<VBox>& box, const std::string& name) {
-        NodeRef<Label> label = box->add_child<Label>(name, Vec2{0, 0});
-        label->set_fit_content(true);
-        label->set_anchor_left(0.0f);
-        label->set_anchor_right(1.0f);
-        label->set_grow_x(Grow::Both);
-        label->set_text_color("BRIGHT_BLACK");
-    };
-
-    auto add_spacer = [](NodeRef<VBox>& box, const std::string& name) {
-        NodeRef<Label> label = box->add_child<Label>(name, Vec2{0, 0});
-        label->set_fit_content(true);
-        label->set_anchor_left(0.0f);
-        label->set_anchor_right(1.0f);
-        label->set_grow_x(Grow::Both);
-        label->set_grow_y(Grow::Both);
-        label->set_text("");
-    };
-
     {
-        NodeRef<PanelContainer> panel = make_overlay("help_overlay");
-        NodeRef<VBox> box = make_box(panel, "help_box");
-        add_title(box, "help_title", "AYUDA");
+        NodeRef<PanelContainer> panel = ui::make_overlay(*scene, "help_overlay");
+        NodeRef<VBox> box = ui::make_box(panel, "help_box");
+        ui::add_title(box, "help_title", "AYUDA");
         NodeRef<Label> text = box->add_child<Label>("help_text", Vec2{0, 0});
         text->set_fit_content(true);
         text->set_anchor_left(0.0f);
@@ -2093,88 +1513,79 @@ std::unique_ptr<Node> build_scene(std::shared_ptr<SharedState> state, const Conf
         text->set_grow_x(Grow::Both);
         text->set_grow_y(Grow::Both);
         text->set_text_color("WHITE");
-        add_footer(box, "help_footer");
+        ui::add_footer(box, "help_footer");
     }
 
-    {
-        NodeRef<PanelContainer> panel = make_overlay("settings_overlay");
-        NodeRef<VBox> box = make_box(panel, "settings_box");
-        add_title(box, "settings_title", "CONFIGURACION");
-        NodeRef<ListView> list = box->add_child<ListView>("settings_list", Vec2{0, 0});
-        list->set_anchor_preset(AnchorPreset::FullRect);
-        list->set_grow_y(Grow::Both);
-        style_list(*list.get());
-        add_footer(box, "settings_footer");
-    }
+    SettingsPanel::build_overlay(*scene);
 
     {
-        NodeRef<PanelContainer> panel = make_overlay("search_overlay");
-        NodeRef<VBox> box = make_box(panel, "search_box");
-        add_title(box, "search_title", "BUSCAR EN LOS ARCHIVOS");
+        NodeRef<PanelContainer> panel = ui::make_overlay(*scene, "search_overlay");
+        NodeRef<VBox> box = ui::make_box(panel, "search_box");
+        ui::add_title(box, "search_title", "BUSCAR EN LOS ARCHIVOS");
         NodeRef<LineEdit> edit = box->add_child<LineEdit>("search_query", Vec2{0, 0});
         edit->set_anchor_left(0.0f);
         edit->set_anchor_right(1.0f);
         edit->set_grow_x(Grow::Both);
-        style_line_edit(*edit.get());
+        ui::style_line_edit(*edit.get());
         NodeRef<ListView> list = box->add_child<ListView>("search_results", Vec2{0, 0});
         list->set_anchor_preset(AnchorPreset::FullRect);
         list->set_grow_y(Grow::Both);
-        style_list(*list.get());
-        add_footer(box, "search_footer");
+        ui::style_list(*list.get());
+        ui::add_footer(box, "search_footer");
     }
 
     {
-        NodeRef<PanelContainer> panel = make_overlay("new_overlay");
-        NodeRef<VBox> box = make_box(panel, "new_box");
-        add_title(box, "new_title", "NUEVO SKETCH");
+        NodeRef<PanelContainer> panel = ui::make_overlay(*scene, "new_overlay");
+        NodeRef<VBox> box = ui::make_box(panel, "new_box");
+        ui::add_title(box, "new_title", "NUEVO SKETCH");
         NodeRef<ListView> list = box->add_child<ListView>("new_templates", Vec2{0, 0});
         list->set_anchor_preset(AnchorPreset::FullRect);
         list->set_grow_y(Grow::Both);
-        style_list(*list.get());
+        ui::style_list(*list.get());
         NodeRef<LineEdit> edit = box->add_child<LineEdit>("new_name", Vec2{0, 0});
         edit->set_anchor_left(0.0f);
         edit->set_anchor_right(1.0f);
         edit->set_grow_x(Grow::Both);
-        style_line_edit(*edit.get());
-        add_footer(box, "new_footer");
+        ui::style_line_edit(*edit.get());
+        ui::add_footer(box, "new_footer");
     }
 
     {
-        NodeRef<PanelContainer> panel = make_overlay("text_overlay");
-        NodeRef<VBox> box = make_box(panel, "text_box");
-        add_title(box, "text_title", "");
+        NodeRef<PanelContainer> panel = ui::make_overlay(*scene, "text_overlay");
+        NodeRef<VBox> box = ui::make_box(panel, "text_box");
+        ui::add_title(box, "text_title", "");
         NodeRef<LineEdit> edit = box->add_child<LineEdit>("text_edit", Vec2{0, 0});
         edit->set_anchor_left(0.0f);
         edit->set_anchor_right(1.0f);
         edit->set_grow_x(Grow::Both);
-        style_line_edit(*edit.get());
-        add_spacer(box, "text_spacer");
-        add_footer(box, "text_footer");
+        ui::style_line_edit(*edit.get());
+        ui::add_spacer(box, "text_spacer");
+        ui::add_footer(box, "text_footer");
     }
 
     {
-        NodeRef<PanelContainer> panel = make_overlay("confirm_overlay");
-        NodeRef<VBox> box = make_box(panel, "confirm_box");
-        add_title(box, "confirm_title", "CONFIRMAR");
+        NodeRef<PanelContainer> panel = ui::make_overlay(*scene, "confirm_overlay");
+        NodeRef<VBox> box = ui::make_box(panel, "confirm_box");
+        ui::add_title(box, "confirm_title", "CONFIRMAR");
         NodeRef<Label> label = box->add_child<Label>("confirm_label", Vec2{0, 0});
         label->set_fit_content(true);
         label->set_anchor_left(0.0f);
         label->set_anchor_right(1.0f);
         label->set_grow_x(Grow::Both);
         label->set_text_color("WHITE");
-        add_spacer(box, "confirm_spacer");
-        add_footer(box, "confirm_footer");
+        ui::add_spacer(box, "confirm_spacer");
+        ui::add_footer(box, "confirm_footer");
     }
 
     {
-        NodeRef<PanelContainer> panel = make_overlay("actions_overlay");
-        NodeRef<VBox> box = make_box(panel, "actions_box");
-        add_title(box, "actions_title", "ACCIONES");
+        NodeRef<PanelContainer> panel = ui::make_overlay(*scene, "actions_overlay");
+        NodeRef<VBox> box = ui::make_box(panel, "actions_box");
+        ui::add_title(box, "actions_title", "ACCIONES");
         NodeRef<ListView> list = box->add_child<ListView>("actions_list", Vec2{0, 0});
         list->set_anchor_preset(AnchorPreset::FullRect);
         list->set_grow_y(Grow::Both);
-        style_list(*list.get());
-        add_footer(box, "actions_footer");
+        ui::style_list(*list.get());
+        ui::add_footer(box, "actions_footer");
     }
 
     scene->attach_script<AppController>(std::move(state), config, root);
