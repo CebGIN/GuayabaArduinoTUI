@@ -28,6 +28,7 @@
 #include "Search.hpp"
 #include "TreeModel.hpp"
 #include "Ui/MonitorPanel.hpp"
+#include "Ui/ProblemsPanel.hpp"
 #include "Ui/TreeView.hpp"
 #include "Ui/UiCommon.hpp"
 
@@ -101,27 +102,6 @@ void append_unique(std::vector<std::string>& values, const std::string& value) {
     }
 }
 
-std::string usage_bar(long used, long maximum, int width = 10) {
-    if (used < 0 || maximum <= 0) return std::string(static_cast<std::size_t>(width), ' ');
-    const double fraction = std::min(1.0, static_cast<double>(used) / maximum);
-    int filled = static_cast<int>(fraction * width + 0.5);
-    filled = std::clamp(filled, 0, width);
-
-    std::string bar;
-    for (int index = 0; index < width; ++index) {
-        bar += index < filled ? "█" : "░";
-    }
-    return bar;
-}
-
-const char* memory_color(long used, long maximum) {
-    if (used < 0 || maximum <= 0) return "BRIGHT_BLACK";
-    const double fraction = static_cast<double>(used) / maximum;
-    if (fraction >= 0.90) return "BRIGHT_RED";
-    if (fraction >= 0.75) return "BRIGHT_YELLOW";
-    return "BRIGHT_GREEN";
-}
-
 std::string shorten_text(const std::string& text, std::size_t maximum) {
     if (text.size() <= maximum) return text;
     return text.substr(0, maximum - 3) + "...";
@@ -163,6 +143,21 @@ public:
             *service, this->config.baud,
             [this](const std::string& line) { log_line(line); },
             [this] { update_status(); });
+
+        ProblemsPanel::Callbacks problems_callbacks;
+        problems_callbacks.log_line = [this](const std::string& line) { log_line(line); };
+        problems_callbacks.relative_display =
+            [this](const fs::path& path) { return relative_display(path); };
+        problems_callbacks.is_within_root =
+            [this](const fs::path& path) { return is_within_root(path); };
+        problems_callbacks.select_in_tree =
+            [this](const fs::path& path) { select_in_tree(path); };
+        problems_callbacks.open_in_editor =
+            [this](const fs::path& path, int line) { open_in_editor(path, line); };
+        problems_callbacks.focus_tree = [this] {
+            if (auto* view = tree.get()) view->grab_focus();
+        };
+        problems_panel = std::make_unique<ProblemsPanel>(std::move(problems_callbacks));
     }
 
     ~AppController() override {
@@ -173,16 +168,11 @@ public:
         background = node->get_node<PanelContainer>("bg");
         header = node->get_node<Label>("bg/main/header");
         board_label = node->get_node<Label>("bg/main/split/right/rightbox/board");
-        flash_label = node->get_node<Label>("bg/main/split/right/rightbox/flash");
-        ram_label = node->get_node<Label>("bg/main/split/right/rightbox/ram");
-        activity_title = node->get_node<Label>(
-            "bg/main/split/right/rightbox/activity_title");
         job_label = node->get_node<Label>("bg/main/split/right/rightbox/job");
         status_label = node->get_node<Label>("bg/main/status");
         activity_label = node->get_node<Label>(
             "bg/main/split/right/rightbox/activity/activity_label");
         activity_scroll = node->get_node<ScrollView>("bg/main/split/right/rightbox/activity");
-        problems = node->get_node<ListView>("bg/main/split/right/rightbox/problems");
 
         help_overlay = node->get_node<PanelContainer>("help_overlay");
         help_text = node->get_node<Label>("help_overlay/help_box/help_text");
@@ -222,6 +212,7 @@ public:
         filter = node->get_node<LineEdit>("bg/main/split/left/leftbox/filter");
         tree = node->get_node<TreeView>("bg/main/split/left/leftbox/tree");
         monitor_panel->bind(*node);
+        problems_panel->bind(*node);
 
         compile_button = node->get_node<Button>(
             "bg/main/split/right/rightbox/actions/compile_button");
@@ -264,7 +255,7 @@ public:
         clicked(monitor_panel->monitor_button_ref(), &AppController::toggle_monitor);
         clicked(monitor_panel->baud_button_ref(), &AppController::cycle_baud);
 
-        if (auto* view = problems.get()) {
+        if (auto* view = problems_panel->list_ref().get()) {
             view->connect_script_signal("item_activated", this,
                                         &AppController::on_problem_activated);
         }
@@ -348,7 +339,7 @@ public:
             case Key::N: open_new_sketch(); break;
             case Key::A: open_actions(); break;
             case Key::G: open_search(); break;
-            case Key::P: toggle_problems(); break;
+            case Key::P: problems_panel->toggle_problems(); break;
             case Key::Q: quit(); break;
             case Key::F1: open_help(); break;
             case Key::F2: open_settings(); break;
@@ -363,8 +354,7 @@ public:
                 if (auto* edit = filter.get(); edit != nullptr && edit->is_focused()) {
                     edit->release_focus();
                     if (auto* view = tree.get()) view->grab_focus();
-                } else if (auto* view = problems.get();
-                           view != nullptr && view->is_focused()) {
+                } else if (problems_panel->list_is_focused()) {
                     if (auto* tree_view = tree.get()) tree_view->grab_focus();
                 }
                 break;
@@ -390,18 +380,15 @@ private:
     std::unique_ptr<TreeModel> model;
     std::unique_ptr<ArduinoService> service;
     std::unique_ptr<MonitorPanel> monitor_panel;
+    std::unique_ptr<ProblemsPanel> problems_panel;
 
     NodeRef<PanelContainer> background;
     NodeRef<Label> header;
     NodeRef<Label> board_label;
-    NodeRef<Label> flash_label;
-    NodeRef<Label> ram_label;
-    NodeRef<Label> activity_title;
     NodeRef<Label> job_label;
     NodeRef<Label> status_label;
     NodeRef<Label> activity_label;
     NodeRef<ScrollView> activity_scroll;
-    NodeRef<ListView> problems;
     NodeRef<LineEdit> filter;
     NodeRef<TreeView> tree;
     NodeRef<Button> compile_button;
@@ -456,9 +443,6 @@ private:
     fs::path pending_path;
 
     std::string active_editor;
-    std::vector<Diagnostic> diagnostics;
-    bool problems_visible = false;
-    BuildReport last_report;
 
     std::string settings_port;
     std::string settings_fqbn;
@@ -754,10 +738,8 @@ private:
         overlay = OverlayMode::None;
         set_overlay_panels_visible(OverlayMode::None);
         if (auto* panel = background.get()) panel->set_visible(true);
-        if (problems_visible && problems.get() != nullptr) {
-            problems->grab_focus();
-        } else if (auto* view = tree.get()) {
-            view->grab_focus();
+        if (!problems_panel->focus_if_visible()) {
+            if (auto* view = tree.get()) view->grab_focus();
         }
         update_status();
     }
@@ -1313,148 +1295,8 @@ private:
 
     // --- Problems -----------------------------------------------------------
 
-    void update_activity_title() {
-        if (auto* label = activity_title.get()) {
-            if (problems_visible) {
-                const int errors = last_report.error_count();
-                const int warnings = last_report.warning_count();
-                label->set_text("PROBLEMAS  " + std::to_string(errors) + " errores, "
-                                + std::to_string(warnings) + " avisos  · p actividad");
-                label->set_text_color("BRIGHT_RED");
-            } else {
-                std::string text = "ACTIVIDAD";
-                if (!diagnostics.empty()) {
-                    text += " · p problemas (" + std::to_string(diagnostics.size())
-                        + ")";
-                }
-                label->set_text(text);
-                label->set_text_color("BRIGHT_YELLOW");
-            }
-        }
-    }
-
-    void set_problems_visible(bool visible) {
-        const bool had_problem_focus = problems.get() != nullptr
-            && problems->is_focused();
-        problems_visible = visible && !diagnostics.empty();
-        if (auto* view = activity_scroll.get()) view->set_visible(!problems_visible);
-        if (auto* list = problems.get()) list->set_visible(problems_visible);
-        update_activity_title();
-
-        if (!problems_visible && had_problem_focus) {
-            if (auto* view = tree.get()) view->grab_focus();
-        }
-    }
-
-    void toggle_problems() {
-        if (problems_visible) {
-            set_problems_visible(false);
-            if (auto* view = tree.get()) view->grab_focus();
-            return;
-        }
-        if (diagnostics.empty()) {
-            log_line("[info] no hay problemas todavia");
-            return;
-        }
-        set_problems_visible(true);
-        if (auto* list = problems.get()) list->grab_focus();
-    }
-
-    void rebuild_problem_items() {
-        std::vector<std::string> items;
-        items.reserve(diagnostics.size());
-        for (const Diagnostic& item : diagnostics) {
-            const char* icon = item.severity == DiagnosticSeverity::Error
-                ? "✖ "
-                : (item.severity == DiagnosticSeverity::Warning ? "! " : "· ");
-            items.push_back(std::string(icon) + relative_display(item.file) + ":"
-                            + std::to_string(item.line) + "  " + item.message);
-        }
-
-        if (auto* list = problems.get()) {
-            list->set_items(std::move(items));
-            if (!diagnostics.empty() && list->selected() < 0) list->set_selected(0);
-            for (int index = 0; index < static_cast<int>(diagnostics.size()); ++index) {
-                const Diagnostic& item = diagnostics[static_cast<std::size_t>(index)];
-                list->set_item_color(
-                    index, Color::from_name(item.severity == DiagnosticSeverity::Error
-                                                ? "BRIGHT_RED"
-                                                : (item.severity == DiagnosticSeverity::Warning
-                                                       ? "BRIGHT_YELLOW"
-                                                       : "BRIGHT_BLACK")));
-            }
-        }
-    }
-
     void on_problem_activated(int index) {
-        if (index < 0 || index >= static_cast<int>(diagnostics.size())) return;
-        const Diagnostic item = diagnostics[static_cast<std::size_t>(index)];
-
-        if (fs::exists(item.file)) {
-            std::error_code code;
-            if (fs::is_regular_file(item.file, code) && !code) {
-                if (is_within_root(item.file)) select_in_tree(item.file);
-                open_in_editor(item.file, item.line);
-                return;
-            }
-        }
-
-        log_line("[!] no encuentro " + item.file.string());
-    }
-
-    void update_memory_labels(const MemoryUse& memory) {
-        if (!memory.known || memory.flash_used < 0) {
-            if (auto* label = flash_label.get()) label->set_visible(false);
-            if (auto* label = ram_label.get()) label->set_visible(false);
-            return;
-        }
-
-        if (auto* label = flash_label.get()) {
-            std::ostringstream text;
-            text << "FLASH  [" << usage_bar(memory.flash_used, memory.flash_max) << "]  "
-                 << memory.flash_used << "/" << memory.flash_max << " B";
-            if (memory.flash_max > 0) {
-                text << "  "
-                     << static_cast<int>(100.0 * memory.flash_used / memory.flash_max + 0.5)
-                     << "%";
-            }
-            label->set_text(text.str());
-            label->set_text_color(memory_color(memory.flash_used, memory.flash_max));
-            label->set_visible(true);
-        }
-
-        if (memory.ram_used >= 0) {
-            if (auto* label = ram_label.get()) {
-                std::ostringstream text;
-                text << "RAM    [" << usage_bar(memory.ram_used, memory.ram_max) << "]  "
-                     << memory.ram_used << "/" << memory.ram_max << " B";
-                if (memory.ram_max > 0) {
-                    text << "  "
-                         << static_cast<int>(100.0 * memory.ram_used / memory.ram_max + 0.5)
-                         << "%";
-                }
-                label->set_text(text.str());
-                label->set_text_color(memory_color(memory.ram_used, memory.ram_max));
-                label->set_visible(true);
-            }
-        } else if (auto* label = ram_label.get()) {
-            label->set_visible(false);
-        }
-    }
-
-    void apply_build_report(const JobInfo& job) {
-        last_report = parse_build_output(job.log, job.prepared_dir, job.source_path);
-        diagnostics = last_report.diagnostics;
-        rebuild_problem_items();
-        update_memory_labels(last_report.memory);
-
-        if (job.state == JobState::Failed && !diagnostics.empty()) {
-            set_problems_visible(true);
-            if (auto* list = problems.get()) list->grab_focus();
-        } else {
-            set_problems_visible(false);
-        }
-        update_activity_title();
+        problems_panel->on_problem_activated(index);
     }
 
     // --- Editor -------------------------------------------------------------
@@ -1597,12 +1439,7 @@ private:
                 if (job.state == JobState::Running) {
                     job_started_at = std::chrono::steady_clock::now();
                     job_timer_running = true;
-                    diagnostics.clear();
-                    last_report = BuildReport{};
-                    rebuild_problem_items();
-                    update_memory_labels(MemoryUse{});
-                    set_problems_visible(false);
-                    update_activity_title();
+                    problems_panel->reset_for_job();
                     header_status.clear();
                     header_status_color = "BRIGHT_CYAN";
                     refresh_header();
@@ -1640,7 +1477,7 @@ private:
                             break;
                     }
 
-                    apply_build_report(job);
+                    problems_panel->apply_build_report(job);
 
                     monitor_panel->finish_job(job.state == JobState::Success);
                 }
@@ -1782,17 +1619,7 @@ std::unique_ptr<Node> build_scene(std::shared_ptr<SharedState> state, const Conf
     board->set_anchor_right(1.0f);
     board->set_grow_x(Grow::Both);
 
-    auto add_memory_label = [&](const std::string& name) {
-        NodeRef<Label> label = right_column->add_child<Label>(name, Vec2{0, 0});
-        label->set_fit_content(true);
-        label->set_anchor_left(0.0f);
-        label->set_anchor_right(1.0f);
-        label->set_grow_x(Grow::Both);
-        label->set_visible(false);
-        return label;
-    };
-    add_memory_label("flash");
-    add_memory_label("ram");
+    ProblemsPanel::build_memory_widgets(right_column);
 
     MonitorPanel::build_widgets(right_column);
 
@@ -1816,11 +1643,7 @@ std::unique_ptr<Node> build_scene(std::shared_ptr<SharedState> state, const Conf
     activity_label->set_text_color("WHITE");
     activity_label->set_background_color("BLACK");
 
-    NodeRef<ListView> problems = right_column->add_child<ListView>("problems", Vec2{0, 0});
-    problems->set_anchor_preset(AnchorPreset::FullRect);
-    problems->set_grow_y(Grow::Both);
-    problems->set_visible(false);
-    ui::style_list(*problems.get());
+    ProblemsPanel::build_problem_list(right_column);
 
     NodeRef<Label> job = right_column->add_child<Label>("job", Vec2{0, 0});
     job->set_anchor_left(0.0f);

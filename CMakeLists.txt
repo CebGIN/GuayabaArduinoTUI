@@ -46,6 +46,7 @@ add_executable(guayaba-arduino-tui
     src/App.cpp
     src/EditorRunner.cpp
     src/Ui/MonitorPanel.cpp
+    src/Ui/ProblemsPanel.cpp
     src/Ui/TreeView.cpp
 )
 target_link_libraries(guayaba-arduino-tui PRIVATE
