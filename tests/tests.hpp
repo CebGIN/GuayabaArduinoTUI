@@ -31,6 +31,7 @@ inline fs::path make_temp_dir() {
 
 void run_json_tests();
 void run_config_tests();
+void run_board_catalog_tests();
 void run_tree_tests();
 void run_process_tests();
 void run_serial_tests();

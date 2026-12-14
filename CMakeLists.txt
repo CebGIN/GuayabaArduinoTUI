@@ -62,6 +62,7 @@ if(GUAYABA_ARDUINO_TUI_TESTS)
         tests/test_main.cpp
         tests/test_json.cpp
         tests/test_config.cpp
+        tests/test_board_catalog.cpp
         tests/test_tree.cpp
         tests/test_process.cpp
         tests/test_serial.cpp
