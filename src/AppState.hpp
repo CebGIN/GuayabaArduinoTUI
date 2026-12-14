@@ -90,7 +90,12 @@ public:
 
     void start_job(const std::string& action, const std::string& target) {
         std::lock_guard<std::mutex> lock(mutex);
+        const std::uint64_t previous_generation = job.generation;
         job = JobInfo{};
+        // La generacion es monotona entre trabajos: si se reiniciara a 0, un
+        // trabajo rapido podria terminar con el mismo numero que el anterior y
+        // la UI no detectaria el cambio.
+        job.generation = previous_generation;
         job.state = JobState::Running;
         job.action = action;
         job.target = target;
