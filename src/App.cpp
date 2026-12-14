@@ -1503,7 +1503,7 @@ private:
         text->set_text(
             "PESTANAS\n"
             "- 1 / 2 / 3 / 4  Saltar a Sketch, Placa, Monitor, Problemas\n"
-            "- Tab / Shift+Tab  Mover el foco entre controles\n"
+            "- Tab              Mover el foco entre controles\n"
             "- Con foco en la barra de pestanas: Left/Right, Home/End\n"
             "\n"
             "ARBOL (pestana 1)\n"

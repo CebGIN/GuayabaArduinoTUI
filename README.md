@@ -173,7 +173,7 @@ evita el picker de arranque.
 | `s` | compilar, subir y abrir el monitor |
 | `m` | abrir/cerrar el monitor serie (al abrir pasa a la pestana Monitor) |
 | `p` | abrir la pestana Problemas y enfocar la lista si hay diagnosticos |
-| `Tab` / `Shift+Tab` | mover el foco entre controles (en overlays, solo dentro del overlay) |
+| `Tab` | mover el foco entre controles (en overlays, solo dentro del overlay) |
 | `n` | nuevo sketch desde plantilla |
 | `a` | menu de acciones de archivo |
 | `g` | busqueda global |
@@ -186,7 +186,7 @@ evita el picker de arranque.
 
 Los atajos de letra y numeros no se disparan mientras escribes en un campo de
 texto (filtro, busqueda, nombre, FQBN personalizado, envio del monitor) ni con
-un overlay modal abierto. Dentro de un overlay, `Tab`/`Shift+Tab` ciclan el foco
+un overlay modal abierto. Dentro de un overlay, `Tab` cicla el foco
 solo entre sus controles, `Enter` confirma y `Esc` cierra. Las teclas `1`-`4`
 seleccionan pestana cuando ningun `LineEdit` esta consumiendo texto.
 
