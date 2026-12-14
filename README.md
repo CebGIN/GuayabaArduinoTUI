@@ -180,8 +180,13 @@ Cada compilacion copia el archivo elegido (y sus cabeceras) a:
 
 Para un `.cpp`, el destino es `<nombre>/<nombre>.ino` (la carpeta y el archivo
 deben llamarse igual, lo exige arduino-cli); para un `.ino`, se copian tambien
-las demas pestanas `.ino` y las cabeceras de la misma carpeta. Nunca se escribe
-en tu carpeta de origen.
+las demas pestanas `.ino` y las cabeceras de la misma carpeta.
+
+Tambien se copian los `.cpp`/`.c` hermanos que **no** definen `setup()`/`loop()`
+(helpers). Si el `.ino` es un wrapper sin `setup()`/`loop()`, se copia el unico
+`.cpp` hermano que los define como implementacion principal. Si seleccionas un
+`.cpp` helper sin `setup()`/`loop()`, la app te pide que selecciones el principal
+o el `.ino`. Nunca se escribe en tu carpeta de origen.
 
 ## Pruebas
 

@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <system_error>
 #include <vector>
 
@@ -53,6 +55,48 @@ bool copy_file(const fs::path& from, const fs::path& to, std::string& error) {
     return true;
 }
 
+std::string read_text(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return {};
+    return std::string(std::istreambuf_iterator<char>(file),
+                       std::istreambuf_iterator<char>());
+}
+
+// Detecta definiciones al estilo Arduino: "void setup(" / "void loop(".
+// Es una heuristica de texto, suficiente para separar el archivo principal
+// de los helpers que solo implementan funciones.
+bool has_definition(const fs::path& path, const std::string& name) {
+    const std::string text = read_text(path);
+    if (text.empty()) return false;
+
+    const std::string needle = "void " + name;
+    std::size_t pos = 0;
+    while ((pos = text.find(needle, pos)) != std::string::npos) {
+        std::size_t cursor = pos + needle.size();
+        while (cursor < text.size() &&
+               std::isspace(static_cast<unsigned char>(text[cursor]))) {
+            ++cursor;
+        }
+        if (cursor < text.size() && text[cursor] == '(') return true;
+        pos += needle.size();
+    }
+    return false;
+}
+
+bool has_setup_loop(const fs::path& path) {
+    return has_definition(path, "setup") && has_definition(path, "loop");
+}
+
+bool is_header(const fs::path& path) {
+    const std::string extension = lower_copy(path.extension().string());
+    return extension == ".h" || extension == ".hpp";
+}
+
+bool is_cpp_source(const fs::path& path) {
+    const std::string extension = lower_copy(path.extension().string());
+    return extension == ".cpp" || extension == ".cc" || extension == ".c";
+}
+
 } // namespace
 
 PreparedSketch prepare_sketch(const fs::path& source, const fs::path& cache_directory) {
@@ -85,6 +129,72 @@ PreparedSketch prepare_sketch(const fs::path& source, const fs::path& cache_dire
     const fs::path target = container / sketch_name;
     const fs::path main_file = target / (sketch_name + ".ino");
 
+    // Clasificar los hermanos antes de copiar nada.
+    std::vector<fs::path> headers;
+    std::vector<fs::path> ino_tabs;
+    std::vector<fs::path> cpp_sources;
+
+    for (const fs::directory_entry& entry :
+         fs::directory_iterator(source.parent_path(), code)) {
+        if (code) break;
+        if (!entry.is_regular_file()) continue;
+
+        const fs::path& path = entry.path();
+        if (path == source) continue;
+
+        if (is_header(path)) {
+            headers.push_back(path);
+        } else if (extension == ".ino" && lower_copy(path.extension().string()) == ".ino") {
+            ino_tabs.push_back(path);
+        } else if (is_cpp_source(path)) {
+            cpp_sources.push_back(path);
+        }
+    }
+    if (code) {
+        result.error = "no se pudo leer la carpeta " + source.parent_path().string() +
+                       ": " + code.message();
+        return result;
+    }
+
+    // ¿El .ino ya tiene setup()/loop()? Puede ser el principal o una pestaña
+    // cualquiera; se revisan el seleccionado y las pestañas que viajan.
+    bool ino_has_main = false;
+    if (extension == ".ino") {
+        ino_has_main = has_setup_loop(source);
+        for (const fs::path& tab : ino_tabs) {
+            if (has_setup_loop(tab)) {
+                ino_has_main = true;
+                break;
+            }
+        }
+    }
+
+    // Un .cpp seleccionado se convierte en el .ino principal. Si no define
+    // setup()/loop(), es un helper: no se puede compilar solo.
+    if (extension == ".cpp" && !has_setup_loop(source)) {
+        result.error = "el .cpp seleccionado no define setup()/loop(); "
+                       "seleccioná el archivo principal o el .ino del sketch";
+        return result;
+    }
+
+    // Si el .ino es un wrapper, el principal tiene que ser un .cpp hermano.
+    std::vector<fs::path> main_cpps;
+    if (extension == ".ino" && !ino_has_main) {
+        for (const fs::path& cpp : cpp_sources) {
+            if (has_setup_loop(cpp)) main_cpps.push_back(cpp);
+        }
+        if (main_cpps.empty()) {
+            result.error = "el .ino no define setup()/loop() y no encontré un .cpp "
+                           "principal en la misma carpeta";
+            return result;
+        }
+        if (main_cpps.size() > 1) {
+            result.error = "hay varios .cpp con setup()/loop(); "
+                           "seleccioná el principal para no mezclar sketches";
+            return result;
+        }
+    }
+
     fs::remove_all(target, code);
     code.clear();
     fs::create_directories(target, code);
@@ -96,28 +206,31 @@ PreparedSketch prepare_sketch(const fs::path& source, const fs::path& cache_dire
     if (!copy_file(source, main_file, result.error)) return result;
     result.log = "copiado " + source.filename().string() + " -> " + main_file.string() + "\n";
 
-    // Headers always travel with the sketch: helper .h/.hpp is the only way a
-    // .cpp in the folder can mean something.
-    for (const fs::directory_entry& entry : fs::directory_iterator(source.parent_path(), code)) {
-        if (code) break;
-        if (!entry.is_regular_file()) continue;
+    // Headers: siempre viajan con el sketch.
+    for (const fs::path& header : headers) {
+        if (!copy_file(header, target / header.filename(), result.error)) return result;
+        result.log += "copiado " + header.filename().string() + "\n";
+    }
 
-        const fs::path& path = entry.path();
-        if (path == source) continue;
+    // Pestañas .ino del mismo sketch (solo si se seleccionó un .ino).
+    if (extension == ".ino") {
+        for (const fs::path& tab : ino_tabs) {
+            if (!copy_file(tab, target / tab.filename(), result.error)) return result;
+            result.log += "copiado " + tab.filename().string() + "\n";
+        }
+    }
 
-        const std::string sibling_extension = lower_copy(path.extension().string());
-        const bool header = sibling_extension == ".h" || sibling_extension == ".hpp";
-
-        // A second .ino is a tab of the same sketch. Copying independent .ino
-        // files would bring two setup()/loop() into one build, so only the
-        // siblings of a selected .ino are treated as tabs.
-        const bool tab = extension == ".ino" && sibling_extension == ".ino";
-
-        if (!header && !tab) continue;
-
-        const fs::path destination = target / path.filename();
-        if (!copy_file(path, destination, result.error)) return result;
-        result.log += "copiado " + path.filename().string() + "\n";
+    // .cpp/.c hermanos:
+    // - helpers sin setup()/loop(): siempre.
+    // - si el .ino es wrapper, el único .cpp principal.
+    // - si el .ino ya tiene main, los .cpp con setup()/loop() son sketches
+    //   independientes y no se copian.
+    for (const fs::path& cpp : cpp_sources) {
+        const bool is_main = has_setup_loop(cpp);
+        const bool copy = !is_main || (extension == ".ino" && !ino_has_main);
+        if (!copy) continue;
+        if (!copy_file(cpp, target / cpp.filename(), result.error)) return result;
+        result.log += "copiado " + cpp.filename().string() + "\n";
     }
 
     result.ok = true;
