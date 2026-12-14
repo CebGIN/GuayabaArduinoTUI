@@ -27,6 +27,7 @@ find_package(Threads REQUIRED)
 add_library(guayaba_arduino_core STATIC
     src/Json.cpp
     src/Config.cpp
+    src/BoardCatalog.cpp
     src/Process.cpp
     src/TreeModel.cpp
     src/SketchRepository.cpp

@@ -188,6 +188,16 @@ Tambien se copian los `.cpp`/`.c` hermanos que **no** definen `setup()`/`loop()`
 `.cpp` helper sin `setup()`/`loop()`, la app te pide que selecciones el principal
 o el `.ino`. Nunca se escribe en tu carpeta de origen.
 
+## Cache de placas
+
+El catalogo para el selector de FQBN se guarda en
+`~/.cache/guayaba-arduino-tui/boards.json` (o bajo `$XDG_CACHE_HOME`). Es la
+salida cruda de `arduino-cli board listall --format json` y se escribe de forma
+atomica. Se considera fresca durante 24 h: dentro de ese plazo se usa sin
+ejecutar `arduino-cli`; caducada se sigue mostrando mientras se refresca en
+segundo plano. Los presets AVR (Nano con bootloader antiguo/nuevo, Uno y Mega
+2560) siempre estan disponibles aunque falle `arduino-cli` o no haya cache.
+
 ## Pruebas
 
 ```bash
@@ -201,10 +211,11 @@ Los tests crean sus directorios temporales en `$TMPDIR` (o en el directorio
 temporal del sistema si no esta definida); no hace falta preparar ninguna
 carpeta.
 
-Cubren el parser JSON, la configuracion y su guardado, el arbol (orden,
-expansion, filtro), los procesos (timeout y cancelacion), el monitor serie con
-un pty, la conversion de `.cpp` a sketch, el parser de errores y tamanos, las
-acciones de archivo, la busqueda y la construccion del comando del editor.
+Cubren el parser JSON, la configuracion y su guardado, el catalogo de placas y
+su cache, el arbol (orden, expansion, filtro), los procesos (timeout y
+cancelacion), el monitor serie con un pty, la conversion de `.cpp` a sketch, el
+parser de errores y tamanos, las acciones de archivo, la busqueda y la
+construccion del comando del editor.
 
 ## Submodulo
 
