@@ -56,6 +56,7 @@ target_compile_options(guayaba-arduino-tui PRIVATE -Wall -Wextra)
 option(GUAYABA_ARDUINO_TUI_TESTS "Compila las pruebas headless de la app" OFF)
 
 if(GUAYABA_ARDUINO_TUI_TESTS)
+    enable_testing()
     add_executable(guayaba_arduino_tests
         tests/test_main.cpp
         tests/test_json.cpp
@@ -71,4 +72,5 @@ if(GUAYABA_ARDUINO_TUI_TESTS)
     )
     target_link_libraries(guayaba_arduino_tests PRIVATE guayaba_arduino_core)
     target_compile_options(guayaba_arduino_tests PRIVATE -Wall -Wextra)
+    add_test(NAME guayaba_arduino_tests COMMAND guayaba_arduino_tests)
 endif()
