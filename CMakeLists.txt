@@ -34,6 +34,7 @@ add_library(guayaba_arduino_core STATIC
     src/SerialMonitor.cpp
     src/ArduinoService.cpp
     src/BuildReport.cpp
+    src/BuildMetrics.cpp
     src/EditorLauncher.cpp
     src/FileActions.cpp
     src/Search.cpp
@@ -68,6 +69,7 @@ if(GUAYABA_ARDUINO_TUI_TESTS)
         tests/test_serial.cpp
         tests/test_sketch.cpp
         tests/test_build_report.cpp
+        tests/test_build_metrics.cpp
         tests/test_file_actions.cpp
         tests/test_search.cpp
         tests/test_editor.cpp

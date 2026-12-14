@@ -9,6 +9,7 @@ int main() {
     run_serial_tests();
     run_sketch_tests();
     run_build_report_tests();
+    run_build_metrics_tests();
     run_file_actions_tests();
     run_search_tests();
     run_editor_tests();
