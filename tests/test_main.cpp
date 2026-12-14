@@ -3,6 +3,7 @@
 int main() {
     run_json_tests();
     run_config_tests();
+    run_appstate_tests();
     run_selection_tests();
     run_board_catalog_tests();
     run_tree_tests();
