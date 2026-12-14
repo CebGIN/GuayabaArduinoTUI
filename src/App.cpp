@@ -6,7 +6,6 @@
 #include <ctime>
 #include <iomanip>
 #include <iostream>
-#include <iterator>
 #include <deque>
 #include <filesystem>
 #include <memory>
@@ -20,7 +19,6 @@
 
 #include "AppState.hpp"
 #include "ArduinoService.hpp"
-#include "BuildReport.hpp"
 #include "Config.hpp"
 #include "EditorLauncher.hpp"
 #include "EditorRunner.hpp"
@@ -29,6 +27,7 @@
 #include "TreeModel.hpp"
 #include "Ui/MonitorPanel.hpp"
 #include "Ui/ProblemsPanel.hpp"
+#include "Ui/SettingsPanel.hpp"
 #include "Ui/TreeView.hpp"
 #include "Ui/UiCommon.hpp"
 
@@ -77,29 +76,6 @@ std::string tail_lines(const std::string& text, int count) {
         out += lines[static_cast<std::size_t>(index)];
     }
     return out;
-}
-
-struct FqbnOption {
-    std::string label;
-    std::string fqbn;
-};
-
-std::vector<FqbnOption> known_fqbns() {
-    return {
-        {"Nano (bootloader viejo)", "arduino:avr:nano:cpu=atmega328old"},
-        {"Nano (bootloader nuevo)", "arduino:avr:nano"},
-        {"Uno", "arduino:avr:uno"},
-        {"Mega 2560", "arduino:avr:mega"},
-        {"Leonardo", "arduino:avr:leonardo"},
-        {"Micro", "arduino:avr:micro"},
-    };
-}
-
-void append_unique(std::vector<std::string>& values, const std::string& value) {
-    if (value.empty()) return;
-    if (std::find(values.begin(), values.end(), value) == values.end()) {
-        values.push_back(value);
-    }
 }
 
 std::string shorten_text(const std::string& text, std::size_t maximum) {
@@ -158,6 +134,28 @@ public:
             if (auto* view = tree.get()) view->grab_focus();
         };
         problems_panel = std::make_unique<ProblemsPanel>(std::move(problems_callbacks));
+
+        SettingsPanel::Callbacks settings_callbacks;
+        settings_callbacks.begin_overlay = [this] { begin_overlay(OverlayMode::Settings); };
+        settings_callbacks.close_overlay = [this] { close_overlay(); };
+        settings_callbacks.open_custom_fqbn =
+            [this](const std::string& title, const std::string& initial) {
+                open_text_overlay(TextPurpose::CustomFqbn, title, initial);
+            };
+        settings_callbacks.log_line = [this](const std::string& line) { log_line(line); };
+        settings_callbacks.current_baud_index =
+            [this] { return monitor_panel->current_baud_index(); };
+        settings_callbacks.set_baud_index =
+            [this](int index) { monitor_panel->set_baud_index(index); };
+        settings_callbacks.monitor_is_open = [this] { return monitor_panel->is_open(); };
+        settings_callbacks.stop_monitor = [this] { monitor_panel->stop(); };
+        settings_callbacks.start_monitor = [this] { monitor_panel->start(); };
+        settings_callbacks.refresh_status = [this] {
+            last_status_text.clear();
+            update_status();
+        };
+        settings_panel = std::make_unique<SettingsPanel>(*this->state, this->config, *service,
+                                                         std::move(settings_callbacks));
     }
 
     ~AppController() override {
@@ -177,11 +175,6 @@ public:
         help_overlay = node->get_node<PanelContainer>("help_overlay");
         help_text = node->get_node<Label>("help_overlay/help_box/help_text");
         help_footer = node->get_node<Label>("help_overlay/help_box/help_footer");
-
-        settings_overlay = node->get_node<PanelContainer>("settings_overlay");
-        settings_list = node->get_node<ListView>("settings_overlay/settings_box/settings_list");
-        settings_footer =
-            node->get_node<Label>("settings_overlay/settings_box/settings_footer");
 
         search_overlay = node->get_node<PanelContainer>("search_overlay");
         search_query = node->get_node<LineEdit>("search_overlay/search_box/search_query");
@@ -213,6 +206,7 @@ public:
         tree = node->get_node<TreeView>("bg/main/split/left/leftbox/tree");
         monitor_panel->bind(*node);
         problems_panel->bind(*node);
+        settings_panel->bind(*node);
 
         compile_button = node->get_node<Button>(
             "bg/main/split/right/rightbox/actions/compile_button");
@@ -259,7 +253,7 @@ public:
             view->connect_script_signal("item_activated", this,
                                         &AppController::on_problem_activated);
         }
-        if (auto* view = settings_list.get()) {
+        if (auto* view = settings_panel->list_ref().get()) {
             view->connect_script_signal("item_activated", this,
                                         &AppController::on_settings_activated);
         }
@@ -342,7 +336,7 @@ public:
             case Key::P: problems_panel->toggle_problems(); break;
             case Key::Q: quit(); break;
             case Key::F1: open_help(); break;
-            case Key::F2: open_settings(); break;
+            case Key::F2: settings_panel->open(); break;
             case Key::TAB:
                 if (event.shift) {
                     FocusManager::get_instance().focus_prev();
@@ -381,6 +375,7 @@ private:
     std::unique_ptr<ArduinoService> service;
     std::unique_ptr<MonitorPanel> monitor_panel;
     std::unique_ptr<ProblemsPanel> problems_panel;
+    std::unique_ptr<SettingsPanel> settings_panel;
 
     NodeRef<PanelContainer> background;
     NodeRef<Label> header;
@@ -399,10 +394,6 @@ private:
     NodeRef<PanelContainer> help_overlay;
     NodeRef<Label> help_text;
     NodeRef<Label> help_footer;
-
-    NodeRef<PanelContainer> settings_overlay;
-    NodeRef<ListView> settings_list;
-    NodeRef<Label> settings_footer;
 
     NodeRef<PanelContainer> search_overlay;
     NodeRef<LineEdit> search_query;
@@ -443,12 +434,6 @@ private:
     fs::path pending_path;
 
     std::string active_editor;
-
-    std::string settings_port;
-    std::string settings_fqbn;
-    int settings_baud_index = 0;
-    std::vector<std::string> settings_port_options;
-    std::vector<FqbnOption> settings_fqbn_options;
 
     std::vector<SearchHit> search_hits;
     std::vector<std::string> action_ids;
@@ -709,9 +694,7 @@ private:
 
     void set_overlay_panels_visible(OverlayMode mode) {
         if (auto* panel = help_overlay.get()) panel->set_visible(mode == OverlayMode::Help);
-        if (auto* panel = settings_overlay.get()) {
-            panel->set_visible(mode == OverlayMode::Settings);
-        }
+        settings_panel->set_overlay_visible(mode == OverlayMode::Settings);
         if (auto* panel = search_overlay.get()) {
             panel->set_visible(mode == OverlayMode::Search);
         }
@@ -793,7 +776,7 @@ private:
 
         if (event.key == Key::ESCAPE || event.key == Key::Q) {
             if (overlay == OverlayMode::Text && text_purpose == TextPurpose::CustomFqbn) {
-                show_settings_screen();
+                settings_panel->show_screen();
                 return;
             }
             close_overlay();
@@ -815,9 +798,9 @@ private:
 
             case OverlayMode::Settings:
                 if (event.key == Key::LEFT) {
-                    settings_cycle(-1);
+                    settings_panel->cycle(-1);
                 } else if (event.key == Key::RIGHT) {
-                    settings_cycle(1);
+                    settings_panel->cycle(1);
                 }
                 break;
 
@@ -834,180 +817,8 @@ private:
 
     // --- Settings -----------------------------------------------------------
 
-    void build_settings_options() {
-        settings_port_options.clear();
-        settings_port_options.push_back("auto");
-
-        const BoardInfo board = state->board_snapshot();
-        for (const DetectedPort& port : board.ports) {
-            append_unique(settings_port_options, port.address);
-        }
-        if (settings_port != "auto") append_unique(settings_port_options, settings_port);
-
-        settings_fqbn_options = known_fqbns();
-        if (!board.matching_fqbn.empty()) {
-            const bool already = std::any_of(
-                settings_fqbn_options.begin(), settings_fqbn_options.end(),
-                [&](const FqbnOption& option) { return option.fqbn == board.matching_fqbn; });
-            if (!already) {
-                const std::string label = board.matching_board.empty()
-                    ? board.matching_fqbn
-                    : board.matching_board;
-                settings_fqbn_options.push_back({label, board.matching_fqbn});
-            }
-        }
-
-        const bool known = std::any_of(
-            settings_fqbn_options.begin(), settings_fqbn_options.end(),
-            [&](const FqbnOption& option) { return option.fqbn == settings_fqbn; });
-        if (!known) settings_fqbn_options.push_back({"Personalizado", settings_fqbn});
-
-        const int baud_count = MonitorPanel::baud_count();
-        settings_baud_index = std::clamp(settings_baud_index, 0, baud_count - 1);
-    }
-
-    std::string port_label(const std::string& port) const {
-        if (port == "auto") {
-            const BoardInfo board = state->board_snapshot();
-            if (!board.port.empty()) return "auto (" + board.port + ")";
-            return "auto (sin puerto detectado)";
-        }
-        return port;
-    }
-
-    std::string fqbn_label(const std::string& fqbn) const {
-        for (const FqbnOption& option : settings_fqbn_options) {
-            if (option.fqbn == fqbn) return option.label + "  [" + option.fqbn + "]";
-        }
-        return fqbn;
-    }
-
-    void rebuild_settings_items(int select_row) {
-        std::vector<std::string> items;
-        items.push_back("Puerto   : " + port_label(settings_port));
-        items.push_back("Placa    : " + fqbn_label(settings_fqbn));
-        items.push_back("Baudios  : "
-                        + std::to_string(MonitorPanel::baud_at(settings_baud_index)));
-        items.push_back("FQBN personalizado...");
-        items.push_back("Guardar y aplicar");
-
-        if (auto* list = settings_list.get()) {
-            list->set_items(std::move(items));
-            if (select_row >= 0) list->set_selected(select_row);
-        }
-    }
-
-    void show_settings_screen() {
-        begin_overlay(OverlayMode::Settings);
-        rebuild_settings_items(0);
-        if (auto* list = settings_list.get()) list->grab_focus();
-        if (auto* label = settings_footer.get()) {
-            label->set_text("up/down fila   left/right cambiar   Enter elegir   Esc cancelar");
-            label->set_text_color("BRIGHT_BLACK");
-        }
-    }
-
-    void open_settings() {
-        settings_port = config.port;
-        settings_fqbn = config.fqbn;
-        settings_baud_index = monitor_panel->current_baud_index();
-        build_settings_options();
-        show_settings_screen();
-    }
-
-    void settings_cycle(int delta) {
-        if (delta == 0 || settings_list.get() == nullptr) return;
-        const int row = settings_list->selected();
-
-        if (row == 0) {
-            const int count = static_cast<int>(settings_port_options.size());
-            if (count == 0) return;
-            int index = 0;
-            for (int i = 0; i < count; ++i) {
-                if (settings_port_options[static_cast<std::size_t>(i)] == settings_port) {
-                    index = i;
-                    break;
-                }
-            }
-            index = (index + delta + count) % count;
-            settings_port = settings_port_options[static_cast<std::size_t>(index)];
-        } else if (row == 1) {
-            const int count = static_cast<int>(settings_fqbn_options.size());
-            if (count == 0) return;
-            int index = 0;
-            for (int i = 0; i < count; ++i) {
-                if (settings_fqbn_options[static_cast<std::size_t>(i)].fqbn == settings_fqbn) {
-                    index = i;
-                    break;
-                }
-            }
-            index = (index + delta + count) % count;
-            settings_fqbn = settings_fqbn_options[static_cast<std::size_t>(index)].fqbn;
-        } else if (row == 2) {
-            const int count = MonitorPanel::baud_count();
-            settings_baud_index = (settings_baud_index + delta + count) % count;
-        } else {
-            return;
-        }
-
-        rebuild_settings_items(row);
-    }
-
     void on_settings_activated(int index) {
-        if (index == 3) {
-            open_text_overlay(TextPurpose::CustomFqbn, "FQBN PERSONALIZADO",
-                              settings_fqbn);
-            return;
-        }
-        if (index == 4) {
-            apply_settings();
-            return;
-        }
-        settings_cycle(1);
-    }
-
-    void apply_settings() {
-        if (service->busy()) {
-            log_line("[!] espera a que termine el trabajo en curso");
-            if (auto* label = settings_footer.get()) {
-                label->set_text("hay un trabajo en curso; cancela o espera");
-                label->set_text_color("BRIGHT_RED");
-            }
-            return;
-        }
-
-        const std::string old_port = config.port;
-        const int old_baud = config.baud;
-
-        config.port = settings_port;
-        config.fqbn = settings_fqbn;
-        config.baud = MonitorPanel::baud_at(settings_baud_index);
-        monitor_panel->set_baud_index(settings_baud_index);
-
-        service->set_port(config.port);
-        service->set_fqbn(config.fqbn);
-
-        if (monitor_panel->is_open() && (old_port != config.port || old_baud != config.baud)) {
-            monitor_panel->stop();
-            log_line("[monitor] reiniciando con la nueva configuracion");
-            monitor_panel->start();
-        }
-
-        std::string error;
-        const std::string path = config.config_path.empty() ? default_config_path()
-                                                            : config.config_path;
-        if (save_config(path, config, &error)) {
-            log_line("[config] guardado en " + path);
-        } else {
-            log_line("[!] " + error);
-        }
-
-        log_line("[config] puerto=" + config.port + "  fqbn=" + config.fqbn
-                 + "  baud=" + std::to_string(config.baud));
-        close_overlay();
-        service->rescan_now();
-        last_status_text.clear();
-        update_status();
+        settings_panel->activate(index);
     }
 
     // --- Search -------------------------------------------------------------
@@ -1181,8 +992,7 @@ private:
                 }
                 return;
             }
-            settings_fqbn = value;
-            show_settings_screen();
+            settings_panel->set_custom_fqbn(value);
             return;
         }
 
@@ -1706,16 +1516,7 @@ std::unique_ptr<Node> build_scene(std::shared_ptr<SharedState> state, const Conf
         ui::add_footer(box, "help_footer");
     }
 
-    {
-        NodeRef<PanelContainer> panel = ui::make_overlay(*scene, "settings_overlay");
-        NodeRef<VBox> box = ui::make_box(panel, "settings_box");
-        ui::add_title(box, "settings_title", "CONFIGURACION");
-        NodeRef<ListView> list = box->add_child<ListView>("settings_list", Vec2{0, 0});
-        list->set_anchor_preset(AnchorPreset::FullRect);
-        list->set_grow_y(Grow::Both);
-        ui::style_list(*list.get());
-        ui::add_footer(box, "settings_footer");
-    }
+    SettingsPanel::build_overlay(*scene);
 
     {
         NodeRef<PanelContainer> panel = ui::make_overlay(*scene, "search_overlay");
