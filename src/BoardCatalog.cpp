@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -78,6 +79,61 @@ std::string first_line(const std::string& text) {
     if (start == std::string::npos) return {};
     const std::size_t end = line.find_last_not_of(" \t");
     return line.substr(start, end - start + 1);
+}
+
+std::string json_escape(const std::string& text) {
+    static const char* const kHex = "0123456789abcdef";
+    std::string escaped;
+    escaped.reserve(text.size());
+    for (char character : text) {
+        const unsigned char byte = static_cast<unsigned char>(character);
+        switch (byte) {
+        case '"': escaped += "\\\""; break;
+        case '\\': escaped += "\\\\"; break;
+        case '\b': escaped += "\\b"; break;
+        case '\f': escaped += "\\f"; break;
+        case '\n': escaped += "\\n"; break;
+        case '\r': escaped += "\\r"; break;
+        case '\t': escaped += "\\t"; break;
+        default:
+            if (byte < 0x20) {
+                escaped += "\\u00";
+                escaped += kHex[byte >> 4];
+                escaped += kHex[byte & 0x0F];
+            } else {
+                escaped += character;
+            }
+            break;
+        }
+    }
+    return escaped;
+}
+
+// Cache reducida con el mismo esquema que listall (solo los campos utiles).
+// La salida real de arduino-cli repite la lista de placas de cada plataforma en
+// cada entrada y puede pesar decenas de MiB; guardarla tal cual haria lento
+// cada arranque con cache fresca.
+std::string serialize_board_catalog(const std::vector<BoardEntry>& entries) {
+    std::string out = "{\"boards\":[";
+    bool first = true;
+    for (const BoardEntry& entry : entries) {
+        if (entry.fqbn.empty()) continue;
+        if (!first) out += ',';
+        first = false;
+        out += "{\"name\":\"";
+        out += json_escape(entry.name);
+        out += "\",\"fqbn\":\"";
+        out += json_escape(entry.fqbn);
+        out += "\",\"platform\":{\"metadata\":{\"id\":\"";
+        out += json_escape(entry.platform);
+        out += "\"},\"release\":{\"name\":\"";
+        out += json_escape(entry.platform_name);
+        out += "\",\"version\":\"";
+        out += json_escape(entry.version);
+        out += "\"}}}";
+    }
+    out += "]}\n";
+    return out;
 }
 
 } // namespace
@@ -216,7 +272,12 @@ void BoardCatalog::load_worker() {
         "board", "listall", "--format", "json",
     };
 
-    const ProcessResult result = run_process(argv, options_.timeout_ms, &cancel_);
+    // Cada placa repite la lista completa de su plataforma: con varios cores
+    // instalados la salida real ronda las decenas de MiB. El limite por
+    // defecto de run_process (512 KiB) la truncaria y el JSON no parsearia.
+    constexpr std::size_t kMaxOutput = 64 * 1024 * 1024;
+    const ProcessResult result =
+        run_process(argv, options_.timeout_ms, &cancel_, {}, kMaxOutput);
 
     std::vector<BoardEntry> parsed;
     std::string error;
@@ -243,7 +304,7 @@ void BoardCatalog::load_worker() {
     }
 
     if (ok) {
-        store_cache(result.output);
+        store_cache(parsed);
         std::lock_guard<std::mutex> lock(mutex_);
         catalog_ = std::move(parsed);
         using_cache_ = false;
@@ -283,12 +344,13 @@ bool BoardCatalog::load_cache(std::vector<BoardEntry>& entries, bool& fresh) con
     return true;
 }
 
-void BoardCatalog::store_cache(const std::string& json) const {
+void BoardCatalog::store_cache(const std::vector<BoardEntry>& entries) const {
     const fs::path path = cache_path();
     std::error_code error;
     fs::create_directories(path.parent_path(), error);
     if (error) return;
 
+    const std::string json = serialize_board_catalog(entries);
     const fs::path temporary = path.string() + ".tmp";
     {
         std::ofstream file(temporary, std::ios::binary | std::ios::trunc);

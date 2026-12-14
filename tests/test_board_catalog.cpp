@@ -65,7 +65,7 @@ const char* kSampleJson = R"json({
 const char* kNewJson = R"json({
   "boards": [
     {
-      "name": "Placa Nueva",
+      "name": "Placa \"Nueva\" \\ lista",
       "fqbn": "test:avr:nueva",
       "platform": {
         "metadata": {"id": "test:avr"},
@@ -342,6 +342,11 @@ void run_board_catalog_tests() {
             std::vector<gatu::BoardEntry> reparsed;
             CHECK(gatu::parse_board_catalog_json(cache_text, reparsed));
             CHECK(reparsed.size() == 1);
+            // Las comillas y barras del nombre sobreviven al ida y vuelta.
+            CHECK(reparsed[0].name == "Placa \"Nueva\" \\ lista");
+            CHECK(reparsed[0].platform == "test:avr");
+            CHECK(reparsed[0].platform_name == "Test Boards");
+            CHECK(reparsed[0].version == "1.0.0");
         }
 
         fs::remove_all(directory);

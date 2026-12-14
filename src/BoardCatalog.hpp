@@ -86,7 +86,7 @@ public:
 private:
     void load_worker();
     bool load_cache(std::vector<BoardEntry>& entries, bool& fresh) const;
-    void store_cache(const std::string& json) const;
+    void store_cache(const std::vector<BoardEntry>& entries) const;
     std::vector<BoardEntry> merged_locked() const;
 
     BoardCatalogOptions options_;

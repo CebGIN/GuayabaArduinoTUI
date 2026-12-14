@@ -191,9 +191,10 @@ o el `.ino`. Nunca se escribe en tu carpeta de origen.
 ## Cache de placas
 
 El catalogo para el selector de FQBN se guarda en
-`~/.cache/guayaba-arduino-tui/boards.json` (o bajo `$XDG_CACHE_HOME`). Es la
-salida cruda de `arduino-cli board listall --format json` y se escribe de forma
-atomica. Se considera fresca durante 24 h: dentro de ese plazo se usa sin
+`~/.cache/guayaba-arduino-tui/boards.json` (o bajo `$XDG_CACHE_HOME`). Es un
+JSON reducido con las placas de `arduino-cli board listall --format json`
+(nombre, FQBN y plataforma) y se escribe de forma atomica. Se considera fresca
+durante 24 h: dentro de ese plazo se usa sin
 ejecutar `arduino-cli`; caducada se sigue mostrando mientras se refresca en
 segundo plano. Los presets AVR (Nano con bootloader antiguo/nuevo, Uno y Mega
 2560) siempre estan disponibles aunque falle `arduino-cli` o no haya cache.
