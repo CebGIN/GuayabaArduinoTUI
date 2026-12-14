@@ -4,10 +4,8 @@
 #include <iterator>
 #include <utility>
 
-#include <guayaba/Guayaba.hpp>
-
-#include "AppState.hpp"
-#include "ArduinoService.hpp"
+#include "AppTheme.hpp"
+#include "BoardCatalog.hpp"
 #include "Config.hpp"
 #include "UiCommon.hpp"
 
@@ -15,227 +13,294 @@ namespace gatu {
 
 using namespace guayaba;
 
-SettingsPanel::SettingsPanel(SharedState& state, Config& config, ArduinoService& service,
-                             Callbacks callbacks)
-    : state(state), config(config), service(service), callbacks(std::move(callbacks)) {}
+SettingsPanel::SettingsPanel(Callbacks callbacks) : callbacks(std::move(callbacks)) {}
 
-void SettingsPanel::build_overlay(Node& scene) {
-    NodeRef<PanelContainer> panel = ui::make_overlay(scene, "settings_overlay");
-    NodeRef<VBox> box = ui::make_box(panel, "settings_box");
-    ui::add_title(box, "settings_title", "CONFIGURACION");
-    NodeRef<ListView> list = box->add_child<ListView>("settings_list", Vec2{0, 0});
-    list->set_anchor_preset(AnchorPreset::FullRect);
-    list->set_grow_y(Grow::Both);
-    ui::style_list(*list.get());
-    ui::add_footer(box, "settings_footer");
-}
-
-void SettingsPanel::bind(Node& root) {
-    settings_overlay = root.get_node<PanelContainer>("settings_overlay");
-    settings_list = root.get_node<ListView>("settings_overlay/settings_box/settings_list");
-    settings_footer =
-        root.get_node<Label>("settings_overlay/settings_box/settings_footer");
-}
-
-void SettingsPanel::set_overlay_visible(bool visible) {
-    if (auto* panel = settings_overlay.get()) panel->set_visible(visible);
-}
-
-std::vector<SettingsPanel::FqbnOption> SettingsPanel::known_fqbns() {
-    return {
-        {"Nano (bootloader viejo)", "arduino:avr:nano:cpu=atmega328old"},
-        {"Nano (bootloader nuevo)", "arduino:avr:nano"},
-        {"Uno", "arduino:avr:uno"},
-        {"Mega 2560", "arduino:avr:mega"},
-        {"Leonardo", "arduino:avr:leonardo"},
-        {"Micro", "arduino:avr:micro"},
-    };
-}
-
-void SettingsPanel::build_settings_options() {
-    auto append_unique = [](std::vector<std::string>& values, const std::string& value) {
-        if (value.empty()) return;
-        if (std::find(values.begin(), values.end(), value) == values.end()) {
-            values.push_back(value);
-        }
-    };
-
-    settings_port_options.clear();
-    settings_port_options.push_back("auto");
-
-    const BoardInfo board = state.board_snapshot();
-    for (const DetectedPort& port : board.ports) {
-        append_unique(settings_port_options, port.address);
+void SettingsPanel::add_unique(std::vector<std::string>& values, const std::string& value) {
+    if (value.empty() && !values.empty()) return;
+    if (std::find(values.begin(), values.end(), value) == values.end()) {
+        values.push_back(value);
     }
-    if (settings_port != "auto") append_unique(settings_port_options, settings_port);
+}
 
-    settings_fqbn_options = known_fqbns();
-    if (!board.matching_fqbn.empty()) {
-        const bool already = std::any_of(
-            settings_fqbn_options.begin(), settings_fqbn_options.end(),
-            [&](const FqbnOption& option) { return option.fqbn == board.matching_fqbn; });
-        if (!already) {
-            const std::string label = board.matching_board.empty()
-                ? board.matching_fqbn
-                : board.matching_board;
-            settings_fqbn_options.push_back({label, board.matching_fqbn});
-        }
+void SettingsPanel::add_unique_int(std::vector<int>& values, int value) {
+    if (std::find(values.begin(), values.end(), value) == values.end()) {
+        values.push_back(value);
+    }
+}
+
+void SettingsPanel::prepare(const Config& config, const BoardInfo& board) {
+    port = config.port.empty() ? "auto" : config.port;
+    fqbn = config.fqbn.empty() ? "auto" : config.fqbn;
+    editor = config.editor;
+    bell = (config.bell == "off") ? "off" : "errors";
+    baud = config.baud > 0 ? config.baud : 9600;
+    max_depth = config.max_depth < 0 ? 0 : config.max_depth;
+    show_hidden = config.show_hidden;
+
+    detected_port = board.port;
+    detected_board = board.matching_board;
+    detected_fqbn = board.matching_fqbn;
+
+    port_options.clear();
+    port_options.push_back("auto");
+    for (const DetectedPort& item : board.ports) add_unique(port_options, item.address);
+    add_unique(port_options, port);
+
+    fqbn_options.clear();
+    fqbn_options.push_back("auto");
+    add_unique(fqbn_options, board.matching_fqbn);
+    for (const BoardEntry& preset : default_board_presets()) {
+        add_unique(fqbn_options, preset.fqbn);
+    }
+    add_unique(fqbn_options, fqbn);
+
+    baud_options.clear();
+    for (int value : ui::SERIAL_BAUDIOS) add_unique_int(baud_options, value);
+    add_unique_int(baud_options, baud);
+    std::sort(baud_options.begin(), baud_options.end());
+
+    editor_options = {"", "nano", "vim", "micro", "code --wait", "hx"};
+    if (std::find(editor_options.begin(), editor_options.end(), editor) == editor_options.end()) {
+        editor_options.push_back(editor);
     }
 
-    const bool known = std::any_of(
-        settings_fqbn_options.begin(), settings_fqbn_options.end(),
-        [&](const FqbnOption& option) { return option.fqbn == settings_fqbn; });
-    if (!known) settings_fqbn_options.push_back({"Personalizado", settings_fqbn});
+    bell_options = {"errors", "off"};
 
-    const int baud_count = static_cast<int>(std::size(ui::SERIAL_BAUDIOS));
-    settings_baud_index = std::clamp(settings_baud_index, 0, baud_count - 1);
+    depth_options.clear();
+    for (int depth = 0; depth <= 8; ++depth) depth_options.push_back(depth);
+    add_unique_int(depth_options, max_depth);
+    std::sort(depth_options.begin(), depth_options.end());
 }
 
-std::string SettingsPanel::port_label(const std::string& port) const {
+std::unique_ptr<Node> SettingsPanel::build_overlay() {
+    ui::DialogLayout layout =
+        ui::make_dialog("settings_overlay", 0.10f, 0.90f, 0.06f, 0.94f);
+    settings_overlay = layout.panel;
+
+    settings_title = ui::add_stretched_label(layout.body, "settings_title",
+                                             "CONFIGURACION",
+                                             ui::palette::kAccentCyan, 1);
+    settings_list = ui::add_list(layout.body, "settings_list");
+    settings_footer = ui::add_stretched_label(
+        layout.body, "settings_footer",
+        "↑↓ fila · ←→ cambiar · Enter elegir · Esc cancelar",
+        ui::palette::kMuted, 1);
+
+    if (auto* list = settings_list.get()) {
+        list->connect_signal<int>("item_activated",
+                                  [this](int index) { activate(index); });
+    }
+
+    rebuild_items(0);
+    return std::unique_ptr<Node>(std::move(layout.root));
+}
+
+void SettingsPanel::apply_roles() {
+    if (auto* panel = settings_overlay.get()) ui::style_dialog_panel(*panel);
+    if (auto* label = settings_title.get()) label->set_text_color(ui::palette::kAccentCyan);
+    if (auto* label = settings_footer.get()) label->set_text_color(ui::palette::kMuted);
+    if (auto* list = settings_list.get()) ui::style_list(*list);
+}
+
+std::string SettingsPanel::port_label() const {
     if (port == "auto") {
-        const BoardInfo board = state.board_snapshot();
-        if (!board.port.empty()) return "auto (" + board.port + ")";
-        return "auto (sin puerto detectado)";
+        if (!detected_port.empty()) return "auto (detectado: " + detected_port + ")";
+        return "auto (picker al arrancar)";
     }
     return port;
 }
 
-std::string SettingsPanel::fqbn_label(const std::string& fqbn) const {
-    for (const FqbnOption& option : settings_fqbn_options) {
-        if (option.fqbn == fqbn) return option.label + "  [" + option.fqbn + "]";
+std::string SettingsPanel::fqbn_label() const {
+    if (fqbn == "auto") {
+        if (!detected_fqbn.empty()) return "auto (detectado: " + detected_fqbn + ")";
+        return "auto (detectar placa)";
     }
     return fqbn;
 }
 
-void SettingsPanel::rebuild_settings_items(int select_row) {
+std::string SettingsPanel::editor_label() const {
+    if (editor.empty()) return "(auto: $VISUAL/$EDITOR/nano)";
+    return editor;
+}
+
+void SettingsPanel::rebuild_items(int select_row) {
     std::vector<std::string> items;
-    items.push_back("Puerto   : " + port_label(settings_port));
-    items.push_back("Placa    : " + fqbn_label(settings_fqbn));
-    items.push_back("Baudios  : "
-                    + std::to_string(ui::SERIAL_BAUDIOS[settings_baud_index]));
+    items.push_back("Puerto config   : " + port_label());
+    items.push_back("FQBN config     : " + fqbn_label());
+    items.push_back("Baudios         : " + std::to_string(baud));
+    items.push_back("Editor          : " + editor_label());
+    items.push_back("Campana         : " + bell);
+    items.push_back("Profundidad     : " + std::to_string(max_depth));
+    items.push_back(std::string("Archivos ocultos: ") + (show_hidden ? "si" : "no"));
     items.push_back("FQBN personalizado...");
+    items.push_back("Baudios personalizados...");
+    items.push_back("Editor personalizado...");
     items.push_back("Guardar y aplicar");
+    items.push_back("Cancelar");
 
     if (auto* list = settings_list.get()) {
         list->set_items(std::move(items));
         if (select_row >= 0) list->set_selected(select_row);
+        list->clear_item_colors();
+        list->set_item_color(10, ui::palette::kAccentGreen);
+        list->set_item_color(11, ui::palette::kMuted);
     }
-}
-
-void SettingsPanel::show_screen() {
-    callbacks.begin_overlay();
-    rebuild_settings_items(0);
-    if (auto* list = settings_list.get()) list->grab_focus();
-    if (auto* label = settings_footer.get()) {
-        label->set_text("up/down fila   left/right cambiar   Enter elegir   Esc cancelar");
-        label->set_text_color("BRIGHT_BLACK");
-    }
-}
-
-void SettingsPanel::open() {
-    settings_port = config.port;
-    settings_fqbn = config.fqbn;
-    settings_baud_index = callbacks.current_baud_index();
-    build_settings_options();
-    show_screen();
 }
 
 void SettingsPanel::cycle(int delta) {
-    if (delta == 0 || settings_list.get() == nullptr) return;
-    const int row = settings_list->selected();
+    if (delta == 0) return;
+    auto* list = settings_list.get();
+    if (list == nullptr) return;
+    const int row = list->selected();
 
-    if (row == 0) {
-        const int count = static_cast<int>(settings_port_options.size());
-        if (count == 0) return;
+    auto cycle_string = [&](const std::vector<std::string>& options,
+                            std::string& value) {
+        if (options.empty()) return;
         int index = 0;
-        for (int i = 0; i < count; ++i) {
-            if (settings_port_options[static_cast<std::size_t>(i)] == settings_port) {
+        for (int i = 0; i < static_cast<int>(options.size()); ++i) {
+            if (options[static_cast<std::size_t>(i)] == value) {
                 index = i;
                 break;
             }
         }
-        index = (index + delta + count) % count;
-        settings_port = settings_port_options[static_cast<std::size_t>(index)];
-    } else if (row == 1) {
-        const int count = static_cast<int>(settings_fqbn_options.size());
-        if (count == 0) return;
-        int index = 0;
-        for (int i = 0; i < count; ++i) {
-            if (settings_fqbn_options[static_cast<std::size_t>(i)].fqbn == settings_fqbn) {
-                index = i;
-                break;
+        const int count = static_cast<int>(options.size());
+        index = ((index + delta) % count + count) % count;
+        value = options[static_cast<std::size_t>(index)];
+    };
+
+    switch (row) {
+        case 0: cycle_string(port_options, port); break;
+        case 1: cycle_string(fqbn_options, fqbn); break;
+        case 2: {
+            if (baud_options.empty()) return;
+            int index = 0;
+            for (int i = 0; i < static_cast<int>(baud_options.size()); ++i) {
+                if (baud_options[static_cast<std::size_t>(i)] == baud) {
+                    index = i;
+                    break;
+                }
             }
+            const int count = static_cast<int>(baud_options.size());
+            index = ((index + delta) % count + count) % count;
+            baud = baud_options[static_cast<std::size_t>(index)];
+            break;
         }
-        index = (index + delta + count) % count;
-        settings_fqbn = settings_fqbn_options[static_cast<std::size_t>(index)].fqbn;
-    } else if (row == 2) {
-        const int count = static_cast<int>(std::size(ui::SERIAL_BAUDIOS));
-        settings_baud_index = (settings_baud_index + delta + count) % count;
-    } else {
-        return;
+        case 3: cycle_string(editor_options, editor); break;
+        case 4: cycle_string(bell_options, bell); break;
+        case 5: {
+            if (depth_options.empty()) return;
+            int index = 0;
+            for (int i = 0; i < static_cast<int>(depth_options.size()); ++i) {
+                if (depth_options[static_cast<std::size_t>(i)] == max_depth) {
+                    index = i;
+                    break;
+                }
+            }
+            const int count = static_cast<int>(depth_options.size());
+            index = ((index + delta) % count + count) % count;
+            max_depth = depth_options[static_cast<std::size_t>(index)];
+            break;
+        }
+        case 6: show_hidden = !show_hidden; break;
+        default: return;
     }
-
-    rebuild_settings_items(row);
+    rebuild_items(row);
 }
 
 void SettingsPanel::activate(int index) {
-    if (index == 3) {
-        callbacks.open_custom_fqbn("FQBN PERSONALIZADO", settings_fqbn);
-        return;
+    switch (index) {
+        case 0:
+        case 1:
+        case 2:
+        case 3:
+        case 4:
+        case 5:
+        case 6:
+            cycle(1);
+            break;
+        case 7:
+            if (callbacks.open_text) {
+                callbacks.open_text(SettingsTextKind::Fqbn, "FQBN PERSONALIZADO",
+                                    fqbn == "auto" ? "" : fqbn);
+            }
+            break;
+        case 8:
+            if (callbacks.open_text) {
+                callbacks.open_text(SettingsTextKind::Baud, "BAUDIOS PERSONALIZADOS",
+                                    std::to_string(baud));
+            }
+            break;
+        case 9:
+            if (callbacks.open_text) {
+                callbacks.open_text(SettingsTextKind::Editor, "EDITOR PERSONALIZADO",
+                                    editor);
+            }
+            break;
+        case 10:
+            apply_settings();
+            break;
+        case 11:
+            if (callbacks.close_overlay) callbacks.close_overlay();
+            break;
+        default:
+            break;
     }
-    if (index == 4) {
-        apply_settings();
-        return;
-    }
-    cycle(1);
 }
 
-void SettingsPanel::set_custom_fqbn(const std::string& fqbn) {
-    settings_fqbn = fqbn;
-    show_screen();
+bool SettingsPanel::handle_key(const InputEvent& event) {
+    if (!event.is_key() || !event.pressed || event.ctrl || event.alt) return false;
+    if (event.key == Key::LEFT) {
+        cycle(-1);
+        return true;
+    }
+    if (event.key == Key::RIGHT) {
+        cycle(1);
+        return true;
+    }
+    return false;
+}
+
+void SettingsPanel::set_custom_fqbn(const std::string& new_fqbn) {
+    fqbn = new_fqbn;
+    add_unique(fqbn_options, fqbn);
+    rebuild_items(7);
+}
+
+void SettingsPanel::set_custom_baud(int new_baud) {
+    baud = new_baud;
+    add_unique_int(baud_options, baud);
+    std::sort(baud_options.begin(), baud_options.end());
+    rebuild_items(8);
+}
+
+void SettingsPanel::set_editor(const std::string& new_editor) {
+    editor = new_editor;
+    if (std::find(editor_options.begin(), editor_options.end(), editor)
+        == editor_options.end()) {
+        editor_options.push_back(editor);
+    }
+    rebuild_items(9);
 }
 
 void SettingsPanel::apply_settings() {
-    if (service.busy()) {
-        callbacks.log_line("[!] espera a que termine el trabajo en curso");
+    SettingsValues values;
+    values.port = port;
+    values.fqbn = fqbn;
+    values.editor = editor;
+    values.bell = bell;
+    values.baud = baud;
+    values.max_depth = max_depth;
+    values.show_hidden = show_hidden;
+
+    std::string error;
+    if (callbacks.apply && !callbacks.apply(values, error)) {
         if (auto* label = settings_footer.get()) {
-            label->set_text("hay un trabajo en curso; cancela o espera");
-            label->set_text_color("BRIGHT_RED");
+            label->set_text(ui::truncate_text(error, 60));
+            label->set_text_color(ui::palette::kError);
         }
         return;
     }
-
-    const std::string old_port = config.port;
-    const int old_baud = config.baud;
-
-    config.port = settings_port;
-    config.fqbn = settings_fqbn;
-    config.baud = ui::SERIAL_BAUDIOS[settings_baud_index];
-    callbacks.set_baud_index(settings_baud_index);
-
-    service.set_port(config.port);
-    service.set_fqbn(config.fqbn);
-
-    if (callbacks.monitor_is_open() && (old_port != config.port || old_baud != config.baud)) {
-        callbacks.stop_monitor();
-        callbacks.log_line("[monitor] reiniciando con la nueva configuracion");
-        callbacks.start_monitor();
-    }
-
-    std::string error;
-    const std::string path = config.config_path.empty() ? default_config_path()
-                                                        : config.config_path;
-    if (save_config(path, config, &error)) {
-        callbacks.log_line("[config] guardado en " + path);
-    } else {
-        callbacks.log_line("[!] " + error);
-    }
-
-    callbacks.log_line("[config] puerto=" + config.port + "  fqbn=" + config.fqbn
-                       + "  baud=" + std::to_string(config.baud));
-    callbacks.close_overlay();
-    service.rescan_now();
-    callbacks.refresh_status();
+    if (callbacks.close_overlay) callbacks.close_overlay();
 }
 
 } // namespace gatu

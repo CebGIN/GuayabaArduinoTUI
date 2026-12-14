@@ -8,6 +8,7 @@
 
 #include <guayaba/Guayaba.hpp>
 
+#include "BuildMetrics.hpp"
 #include "BuildReport.hpp"
 
 namespace gatu {
@@ -15,8 +16,8 @@ namespace gatu {
 struct JobInfo;
 
 /*
-    Panel de problemas y uso de memoria: lista de diagnosticos, titulo
-    ACTIVIDAD/PROBLEMAS, barras FLASH/RAM y apertura de errores en el editor.
+    Pestana "4 Problemas": diagnosticos del ultimo build, memoria FLASH/RAM con
+    delta contra el build anterior, duracion y estado del job.
 */
 class ProblemsPanel {
 public:
@@ -26,19 +27,15 @@ public:
         std::function<bool(const std::filesystem::path&)> is_within_root;
         std::function<void(const std::filesystem::path&)> select_in_tree;
         std::function<void(const std::filesystem::path&, int)> open_in_editor;
-        std::function<void()> focus_tree;
     };
 
     explicit ProblemsPanel(Callbacks callbacks);
 
-    static void build_memory_widgets(guayaba::NodeRef<guayaba::VBox>& right_column);
-    static void build_problem_list(guayaba::NodeRef<guayaba::VBox>& right_column);
-    void bind(guayaba::Node& root);
+    void build(guayaba::NodeRef<guayaba::PanelContainer>& page);
+    void apply_roles();
 
     void reset_for_job();
-    void apply_build_report(const JobInfo& job);
-    void set_problems_visible(bool visible);
-    void toggle_problems();
+    void apply_job_result(const JobInfo& job, const BuildMetrics& metrics);
     void on_problem_activated(int index);
 
     bool list_is_focused() const;
@@ -46,21 +43,19 @@ public:
     guayaba::NodeRef<guayaba::ListView> list_ref() const { return problems; }
 
 private:
-    void update_activity_title();
     void rebuild_problem_items();
-    void update_memory_labels(const MemoryUse& memory);
+    void update_memory(const BuildMetrics& metrics);
+    void set_empty_message(const std::string& text, std::uint16_t color);
 
     Callbacks callbacks;
 
+    guayaba::NodeRef<guayaba::Label> status_label;
     guayaba::NodeRef<guayaba::Label> flash_label;
     guayaba::NodeRef<guayaba::Label> ram_label;
-    guayaba::NodeRef<guayaba::Label> activity_title;
-    guayaba::NodeRef<guayaba::ScrollView> activity_scroll;
     guayaba::NodeRef<guayaba::ListView> problems;
+    guayaba::NodeRef<guayaba::Label> empty_label;
 
     std::vector<Diagnostic> diagnostics;
-    bool problems_visible = false;
-    BuildReport last_report;
 };
 
 } // namespace gatu

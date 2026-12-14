@@ -1,6 +1,8 @@
 #ifndef GUAYABA_ARDUINO_TUI_UI_MONITORPANEL_HPP
 #define GUAYABA_ARDUINO_TUI_UI_MONITORPANEL_HPP
 
+#include <cstdint>
+#include <deque>
 #include <functional>
 #include <string>
 
@@ -10,59 +12,83 @@
 
 namespace gatu {
 
-class ArduinoService;
-
 /*
-    Estado y widgets del monitor serie: abrir/cerrar, selector de baudios,
-    drenado de lineas hacia el log y botones de la fila del monitor.
+    Pestana "3 Monitor": vista de lineas, estado abierto/cerrado, baudios
+    (lista ampliada y personalizados), envio con fin de linea, timestamps,
+    pausa y limpieza.
 */
 class MonitorPanel {
 public:
-    using LogFn = std::function<void(const std::string&)>;
-    using NotifyFn = std::function<void()>;
+    struct Callbacks {
+        std::function<void(const std::string&)> log_line;
+        std::function<void()> refresh_status;
+        std::function<std::string()> port_provider;
+        std::function<void()> open_baud_picker;
+    };
 
-    MonitorPanel(ArduinoService& service, int initial_baud, LogFn log_line,
-                 NotifyFn refresh_status);
+    MonitorPanel(int initial_baud, Callbacks callbacks);
+    ~MonitorPanel();
 
-    static void build_widgets(guayaba::NodeRef<guayaba::VBox>& right_column);
-    void bind(guayaba::Node& root);
+    void build(guayaba::NodeRef<guayaba::PanelContainer>& page);
+    void apply_roles();
 
     void start();
     void toggle();
-    void cycle_baud();
-    void drain();
     void stop();
-
-    int current_baud() const;
-    int current_baud_index() const;
-    void set_baud_index(int index);
-    bool is_open() const;
+    void restart_if_open();
+    void drain();
+    void refresh_widgets();
 
     void close_for_upload(bool force_monitor);
-    void finish_job(bool success);
+    bool finish_job(bool success);
 
-    void refresh_buttons();
+    int current_baud() const { return baud; }
+    void set_baud(int new_baud);
+    bool is_open() const { return monitor.is_open(); }
+    bool is_paused() const { return monitor.is_paused(); }
+    std::string active_port() const;
 
-    static int baud_count();
-    static int baud_at(int index);
+    void focus_primary();
 
     guayaba::NodeRef<guayaba::Button> monitor_button_ref() const { return monitor_button; }
     guayaba::NodeRef<guayaba::Button> baud_button_ref() const { return baud_button; }
 
 private:
-    static int nearest_baud_index(int baud);
+    void send_from_field();
+    void cycle_ending();
+    void toggle_timestamps();
+    void toggle_pause();
+    void clear_view();
+    void update_view_label();
+    void show_error(const std::string& message);
+    void hide_error();
+    std::string ending_label() const;
 
-    ArduinoService& service;
-    LogFn log_line;
-    NotifyFn refresh_status;
+    Callbacks callbacks;
     SerialMonitor monitor;
-    int baud_index = 0;
+    int baud = 9600;
+    LineEnding ending = LineEnding::LF;
     std::string last_monitor_error;
     bool resume_monitor_after_job = false;
     bool force_monitor_after_job = false;
 
+    std::deque<std::string> view_lines;
+    bool view_dirty = true;
+    std::string last_view_text;
+    std::string last_status_text;
+
+    guayaba::NodeRef<guayaba::Label> status_label;
     guayaba::NodeRef<guayaba::Button> monitor_button;
     guayaba::NodeRef<guayaba::Button> baud_button;
+    guayaba::NodeRef<guayaba::Button> timestamps_button;
+    guayaba::NodeRef<guayaba::Button> pause_button;
+    guayaba::NodeRef<guayaba::Button> clear_button;
+    guayaba::NodeRef<guayaba::ScrollView> view_scroll;
+    guayaba::NodeRef<guayaba::Label> view_label;
+    guayaba::NodeRef<guayaba::LineEdit> send_edit;
+    guayaba::NodeRef<guayaba::Button> ending_button;
+    guayaba::NodeRef<guayaba::Button> send_button;
+    guayaba::NodeRef<guayaba::Label> feedback_label;
 };
 
 } // namespace gatu
