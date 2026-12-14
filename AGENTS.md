@@ -54,6 +54,10 @@ No CI, linter, formatter, or clang-tidy config exists. Build + tests are the gat
   is rejected. `BuildReport` maps cache paths back to the user's files; never
   point `arduino-cli` at the source folder instead.
 - Upload always compiles first in the same job (`run_job`).
+- `BoardCatalog` owns the FQBN picker catalog: AVR presets plus
+  `arduino-cli board listall --format json` loaded in a worker thread. It caches
+  a trimmed JSON atomically at `<cache_dir>/boards.json` for 24 h; a fresh cache
+  skips the command, and a stale one is served while refreshing.
 - Config precedence is INI (`~/.config/guayaba-arduino-tui/config.ini`) then CLI
   flags. `F2` rewrites the INI atomically but not `root`/`arduino_cli`.
 - Default FQBN is `arduino:avr:nano:cpu=atmega328old` (old Nano bootloader);
