@@ -12,8 +12,12 @@ namespace gatu {
 
 struct DetectedPort {
     std::string address;
+    std::string label;  // etiqueta de arduino-cli (o la direccion si falta)
     std::string protocol;
     std::string protocol_label;
+    std::string vid;
+    std::string pid;
+    std::string serial;
     std::string board_name;
     std::string fqbn;
     bool can_read = false;
