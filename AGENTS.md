@@ -63,10 +63,12 @@ No CI, linter, formatter, or clang-tidy config exists. Build + tests are the gat
 
 ## Third-party engine
 
-- `third_party/GuayabaTUIEngine` is a **copied** library (not a submodule yet)
-  and will be replaced by one. Prefer fixing app code over editing it; changes
-  there are likely to be lost. Its `README.md` is the authoritative API guide
-  for scene/node/script, input routing, containers, and signals.
+- `third_party/GuayabaTUIEngine` is a **Git submodule** pinned to
+  `v1.4.0-alpha`. Run `git submodule update --init --recursive` after clone or
+  branch switch. Do not edit files inside the submodule from the app repo:
+  prefer fixing app code, and pin a new upstream tag if the engine must change.
+  Its `README.md` is the authoritative API guide for scene/node/script, input
+  routing, containers, signals, `TabContainer`, and overlays.
 - App code includes `<guayaba/Guayaba.hpp>` and uses `guayaba::` types. For
   custom `Node`/`Control` subclasses, visibility wrappers mean the overridable
   hooks are `on_update`, `on_draw`, `on_update_layout`, `on_route_input`,

@@ -4,8 +4,8 @@ TUI en C++17 para navegar tus sketches, editarlos, compilarlos, cargarlos en un
 Arduino y ver el monitor serie, sin salir de la terminal.
 
 Construida sobre [GuayabaTUIEngine](https://github.com/CebGIN/GuayabaTUIEngine),
-que hoy vive copiado en `third_party/GuayabaTUIEngine` (ver
-[Submodulo](#submodulo)).
+incluido como submodulo en `third_party/GuayabaTUIEngine` y fijado al tag
+`v1.4.0-alpha` (ver [Submodulo](#submodulo)).
 
 ```
 ┌─ SKETCHES ─────────────┬─ ARDUINO ──────────────────────────┐
@@ -208,17 +208,21 @@ acciones de archivo, la busqueda y la construccion del comando del editor.
 
 ## Submodulo
 
-El motor esta copiado en `third_party/GuayabaTUIEngine` para que el proyecto
-funcione sin red. Para formalizarlo:
+El motor vive como submodulo de Git en `third_party/GuayabaTUIEngine`, fijado
+al tag `v1.4.0-alpha` de
+[GuayabaTUIEngine](https://github.com/CebGIN/GuayabaTUIEngine). Tras clonar el
+repositorio o cambiar de rama que modifique el pin, inicializalo con:
 
 ```bash
-git rm -r third_party/GuayabaTUIEngine
-git submodule add https://github.com/CebGIN/GuayabaTUIEngine.git third_party/GuayabaTUIEngine
-git commit -m "Usar GuayabaTUIEngine como submodulo"
+git submodule update --init --recursive
 ```
 
-El `CMakeLists.txt` no cambia: usa `add_subdirectory()` sobre esa ruta y, si no
-existe, cae a `find_package(GuayabaTUIEngine)`.
+Para actualizar el motor a otro tag o commit, cambia el pin dentro del
+submodulo (`git -C third_party/GuayabaTUIEngine checkout <tag>`) y commitea el
+nuevo gitlink junto con `.gitmodules`.
+
+El `CMakeLists.txt` usa `add_subdirectory()` sobre esa ruta y, si no existe,
+cae a `find_package(GuayabaTUIEngine 1.4)`.
 
 ## Limitaciones
 

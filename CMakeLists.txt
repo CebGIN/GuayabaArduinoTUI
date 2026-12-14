@@ -14,12 +14,12 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 endif()
 
-# El motor va copiado en third_party mientras se formaliza como submodulo.
-# Cuando exista como submodulo, la misma ruta y este bloque siguen valiendo.
+# El motor vive como submodulo en third_party/GuayabaTUIEngine (pin v1.4.0-alpha).
+# Si el submodulo no esta inicializado, cae a find_package.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/GuayabaTUIEngine/CMakeLists.txt")
     add_subdirectory(third_party/GuayabaTUIEngine)
 else()
-    find_package(GuayabaTUIEngine 1.3 REQUIRED)
+    find_package(GuayabaTUIEngine 1.4 REQUIRED)
 endif()
 
 find_package(Threads REQUIRED)
