@@ -1,53 +1,82 @@
 # GuayabaArduinoTUI
 
 TUI en C++17 para navegar tus sketches, editarlos, compilarlos, cargarlos en un
-Arduino y ver el monitor serie, sin salir de la terminal.
+Arduino y ver el monitor serie, sin salir de la terminal. Usa cuatro pestanas
+(`Sketch`, `Placa`, `Monitor`, `Problemas`), overlays modales del motor y un tema
+fijo "terminal moderno" con fondo oscuro y acentos cian/verde.
 
 Construida sobre [GuayabaTUIEngine](https://github.com/CebGIN/GuayabaTUIEngine),
 incluido como submodulo en `third_party/GuayabaTUIEngine` y fijado al tag
 `v1.4.0-alpha` (ver [Submodulo](#submodulo)).
 
 ```
-┌─ SKETCHES ─────────────┬─ ARDUINO ──────────────────────────┐
-│ Buscar sketch...       │ Puerto : /dev/ttyUSB0  Serial (USB) │
-│ ├─ ▾ Practicas         │ USB    : VID 0x0403 PID 0x6001 ...  │
-│ │  ├─   Practica1.cpp  │ Placa  : Arduino Nano              │
-│ │  └─   Practica2.cpp  │ FQBN   : arduino:avr:nano:old       │
-│ └─ ▸ Ejemplos          │ Acceso : OK                         │
-│                        │ FLASH  [█░░░░░░░░░] 924/30720 B 3%  │
-│                        │ RAM    [░░░░░░░░░░]   9/2048 B 0%   │
-│                        │ [Abrir monitor] [Baud: 9600]        │
-│                        │ PROBLEMAS 1 errores · p actividad   │
-│                        │ ✖ Practica1.cpp:12  expected ';'    │
-│                        │ [Compilar][Subir][Cancelar][Salir]  │
-└────────────────────────┴─────────────────────────────────────┘
-listo | Practica1.cpp | ? ayuda
+ Guayaba Arduino TUI  ·  ~/sketches
+ Puerto: /dev/ttyUSB0  ·  Placa: Arduino Nano  ·  FQBN: arduino:avr:nano (auto)
+ 1 Sketch  2 Placa  3 Monitor  4 Problemas
+ ╭────────────────────────────────────────────────────────────────────────╮
+ │ SKETCHES                          ACTIVIDAD Y LOG                      │
+ │  Buscar sketch...                 listo · Practica1/Practica1.ino      │
+ │ ╭─────────────────────────────────╮ ╭──────────────────────────────────╮ │
+ │ │ ├─ ▾ Practicas                  │ │ [12:00:00] [info] raiz: ...      │ │
+ │ │ │  └─   Practica1.ino           │ │ [12:00:04] [ok] Compilacion...   │ │
+ │ │ │                                 │ ╰──────────────────────────────────╯ │
+ │ │                                 │ SALIDA DEL JOB                       │
+ │ │                                 │ Sketch uses 924 bytes...             │
+ │ ╰─────────────────────────────────╯                                        │
+ ╰────────────────────────────────────────────────────────────────────────╯
+  Compilar    Subir    Cancelar    Salir
+ listo | Practica1/Practica1.ino | 1-4 pestanas · Tab foco · F1/? ayuda · q salir
 ```
 
 ## Que hace
 
-- Arbol de directorios bajo la carpeta desde la que arrancas: expandir,
-  colapsar, filtrar por nombre y refrescar sin perder el estado.
+- **Pestanas** (`TabContainer` del motor): `1 Sketch`, `2 Placa`, `3 Monitor` y
+  `4 Problemas`. Cabecera global (titulo, puerto/placa/FQBN activos y estado del
+  job) y pie global (acciones y barra de estado/ayuda) siempre visibles fuera de
+  las pestanas. El job, el escaneo de puertos, el monitor y el catalogo siguen
+  vivos en segundo plano aunque cambies de pestana.
+- **Tema unico fijo "terminal moderno"**: paleta ANSI de fondo oscuro, acentos
+  cian/verde, bordes redondeados limpios, botones compactos y seleccion
+  invertida (cian/negro). Se construye un `guayaba::Theme` fijo y se aplica de
+  forma explicita con `apply_theme` a la escena y a cada overlay; no hay cambio
+  de tema en runtime.
+- **Arbol de sketches** (pestana 1): expandir, colapsar, filtrar por nombre y
+  refrescar sin perder el estado. Incluye el registro de actividad con marcas de
+  tiempo, la salida del ultimo job y el estado del sketch seleccionado.
 - **Editor externo**: `e` suspende la TUI y abre el archivo en `$VISUAL` /
   `$EDITOR` (o `nano`). Al volver, refresca el arbol.
-- Compila con `arduino-cli` en un hilo aparte; la interfaz sigue respondiendo y
-  el log se va viendo en vivo.
-- **Panel de problemas**: parsea los errores y warnings del compilador, los
-  mapea de vuelta a tus archivos originales y `Enter` abre el editor en la linea
-  exacta.
-- **Tamano del sketch**: barras de flash y RAM con bytes, limite y porcentaje,
-  leidas de la salida de `arduino-cli`.
-- **Configuracion desde la UI** (`F2`): puerto, FQBN y baudios, con guardado
-  atomico en el INI. Ya no hace falta editar flags para cambiar de placa.
-- **Acciones de archivo** (`a`): editar, nuevo sketch desde plantilla,
-  duplicar, renombrar y borrar con confirmacion.
-- **Busqueda global** (`g`): texto en todos los `.ino/.cpp/.h/.md...`, con salto
-  a la linea.
-- Sube el sketch seleccionado (compila y luego sube); `s` ademas abre el monitor.
-- Panel con puerto, VID/PID, numero de serie, FQBN, permisos y errores de
-  deteccion.
-- Monitor serie con selector de baudios. Se cierra solo antes de subir y se
-  reabre despues.
+- **Compilacion y subida** con `arduino-cli` en un hilo aparte; la interfaz
+  sigue respondiendo y el log se ve en vivo.
+- **Placa y puerto** (pestana 2): puerto, VID/PID, serial, placa detectada, FQBN
+  resuelto, acceso/permisos y errores de escaneo. Boton para reabrir el picker de
+  puerto y catalogo de placas con busqueda por nombre/FQBN (presets AVR +
+  `arduino-cli board listall` en segundo plano + cache de 24 h).
+- **Picker de puerto al arrancar**: si `port` es `auto` (o vacio) y no hay
+  puerto elegido en la sesion, se abre siempre el overlay modal, incluso con una
+  sola placa. Con 0 puertos muestra un mensaje claro y permite reescanear o
+  continuar sin placa. `--port DEV` explicito evita el picker. La eleccion vive
+  en `SessionSelection` y no se guarda sola en `config.ini`.
+- **FQBN automatico y modal al compilar**: con `fqbn = auto` se usa el FQBN de
+  la placa detectada; si la placa es desconocida, al compilar/subir se abre un
+  overlay modal con busqueda en el catalogo, presets y FQBN personalizado. Al
+  elegir se recuerda en la sesion, se llama a `set_fqbn()` y se reanuda la accion
+  pendiente (compilar, subir o subir+monitor).
+- **Monitor serie** (pestana 3): vista con scroll al final, estado
+  abierto/cerrado, puerto y baudios; abrir/cerrar; baudios de la lista ampliada
+  (hasta 921600) y personalizados (1..4000000) con reinicio automatico si el
+  monitor estaba abierto; envio con fin de linea `None`/`CR`/`LF`/`CRLF`,
+  limpieza del campo y error claro si el puerto no esta abierto; timestamps
+  `[HH:MM:SS.mmm]`; pausa/reanudar sin perder la cola (tope 1000 lineas); limpiar.
+- **Problemas y metricas** (pestana 4): diagnosticos del ultimo build
+  (error/warning/note con archivo:linea y apertura en el editor en esa linea),
+  memoria FLASH/RAM con porcentajes, barras y delta contra el build anterior del
+  mismo sketch, duracion del ultimo build y estado del job.
+- **Configuracion desde la UI** (`F2`): overlay modal con puerto, FQBN, baudios,
+  editor, campana, profundidad del arbol y archivos ocultos. Guardado atomico en
+  el INI; no persiste selecciones de sesion no confirmadas.
+- **Acciones de archivo** (`a`): editar, nuevo sketch desde plantilla, duplicar,
+  renombrar y borrar con confirmacion. **Busqueda global** (`g`): texto en todos
+  los `.ino/.cpp/.h/.md...`, con salto a la linea.
 - Los `.cpp` sueltos se convierten en un sketch valido en la cache: el archivo
   original no se toca. Asi puedes cargar `Practica1.cpp` sin renombrarlo.
 
@@ -100,37 +129,66 @@ Opciones:
 ```
 
 Por defecto el FQBN es `auto`: se resuelve con la placa que detecte
-`arduino-cli`. Si la placa aparece como desconocida, la app la pide al compilar.
-Para fijar una placa concreta usa `--fqbn` (por ejemplo
+`arduino-cli`. Si la placa aparece como desconocida, la app pide el FQBN al
+compilar. Para fijar una placa concreta usa `--fqbn` (por ejemplo
 `--fqbn arduino:avr:nano:cpu=atmega328old` para un Nano con bootloader viejo o
-`--fqbn arduino:avr:nano` para uno nuevo).
+`--fqbn arduino:avr:nano` para uno nuevo). Un `--port DEV` explicito tambien
+evita el picker de arranque.
+
+## Interfaz, pestanas y overlays
+
+- La cabecera muestra el estado del job (`listo`, `compilando`, `ok`, `error`...)
+  y el puerto/placa/FQBN activos.
+- El `TabContainer` del motor muestra solo la pestana activa; las demas siguen
+  conservando su estado y sus procesos (job, escaneo, monitor, catalogo) corren
+  en `AppController`/servicios aunque la pestana este oculta.
+- El pie mantiene siempre los botones `Compilar`, `Subir`, `Cancelar` y `Salir`
+  (tambien clicables) y la barra de estado con el sketch seleccionado y la ayuda
+  de teclas.
+- Todos los dialogos (ayuda, busqueda, nuevo sketch, edicion de texto,
+  confirmacion, acciones, ajustes, picker de puerto, selector de FQBN y selector
+  de baudios) son overlays modales de `SceneManager::push_overlay()`: se dibujan
+  por encima de pestanas y cabecera, reciben la entrada primero, se cierran con
+  `pop_overlay()`/Escape y restauran el foco al cerrarse. Los overlays usan el
+  mismo tema fijo y un script de teclado propio para `Tab` (el `FocusManager`
+  del motor recorre la escena, no la pila de overlays).
+- Orden de resolucion del FQBN: `fqbn` explicito en config/`--fqbn` >
+  placa detectada por `arduino-cli` > FQBN recordado en la sesion > selector
+  modal al compilar. Si el FQBN es explicito, la pestana Placa lo indica y
+  recuerda que `F2 > FQBN: auto` vuelve a modo automatico.
+- El puerto activo para subir y para el monitor es el elegido en la sesion (o el
+  explicito de config/`--port`), nunca uno obsoleto.
 
 ## Teclas
 
 | Tecla | Accion |
 |---|---|
-| `↑` `↓` | mover el cursor por el arbol |
-| `→` / `←` | expandir / colapsar; si esta colapsada, subir al padre |
-| `Enter` / doble clic | abrir/cerrar carpeta; elegir archivo; abrir problema |
+| `1` `2` `3` `4` | ir directamente a Sketch, Placa, Monitor o Problemas |
+| `↑` `↓` | mover el cursor por el arbol/listas |
+| `→` / `←` | en el arbol: expandir/colapsar o subir al padre; en la barra de pestanas con foco: cambiar pestana |
+| `Enter` / doble clic | abrir/cerrar carpeta; elegir archivo, placa, puerto o baudio; abrir problema |
 | `e` | editar el archivo seleccionado |
-| `c` | compilar |
+| `c` | compilar (abre el selector de FQBN si la placa es desconocida) |
 | `u` | compilar y subir |
 | `s` | compilar, subir y abrir el monitor |
-| `p` | alternar ACTIVIDAD / PROBLEMAS |
-| `Tab` / `Shift+Tab` | cambiar el foco |
+| `m` | abrir/cerrar el monitor serie (al abrir pasa a la pestana Monitor) |
+| `p` | abrir la pestana Problemas y enfocar la lista si hay diagnosticos |
+| `Tab` / `Shift+Tab` | mover el foco entre controles (en overlays, solo dentro del overlay) |
 | `n` | nuevo sketch desde plantilla |
 | `a` | menu de acciones de archivo |
 | `g` | busqueda global |
-| `F2` | configuracion de puerto, placa y baudios |
+| `F2` | ajustes: puerto, FQBN, baudios, editor, campana, profundidad, ocultos |
 | `F1` o `?` | ayuda |
-| `/` | ir al filtro de busqueda |
-| `m` | abrir/cerrar el monitor serie |
-| `r` | reescanear el arbol conservando lo expandido |
-| `Esc` | salir del filtro/overlay y volver al arbol |
+| `/` | ir a la pestana Sketch y enfocar el filtro |
+| `r` | reescanear el arbol (en el picker de puerto: reescanear puertos) |
+| `Esc` | cerrar overlay/filtro; en overlays modales cancela la accion pendiente |
 | `q` | salir |
 
-Los atajos de letra no se disparan mientras escribes en el filtro o en un campo
-de texto.
+Los atajos de letra y numeros no se disparan mientras escribes en un campo de
+texto (filtro, busqueda, nombre, FQBN personalizado, envio del monitor) ni con
+un overlay modal abierto. Dentro de un overlay, `Tab`/`Shift+Tab` ciclan el foco
+solo entre sus controles, `Enter` confirma y `Esc` cierra. Las teclas `1`-`4`
+seleccionan pestana cuando ningun `LineEdit` esta consumiendo texto.
 
 ## Configuracion
 
@@ -140,10 +198,10 @@ Archivo por defecto: `~/.config/guayaba-arduino-tui/config.ini`.
 # ruta raiz; vacio o ausente = directorio actual
 root = /home/cebrian/Documentos/Code/URU/Micro/Arduino
 
-# 'auto' usa el puerto que detecte arduino-cli
+# 'auto' abre el picker de puerto al arrancar
 port = auto
 
-# 'auto' resuelve con la placa detectada
+# 'auto' resuelve con la placa detectada (o pide FQBN al compilar)
 fqbn = auto
 arduino_cli = arduino-cli
 baud = 9600
@@ -157,11 +215,34 @@ editor = nano
 bell = errors
 ```
 
-`F2` guarda estos valores (incluido el `root` actual) de forma atomica. Los
-flags de la linea de comandos siguen teniendo prioridad en el siguiente
-arranque; la TUI lo recuerda en el log.
+`F2` abre el overlay de ajustes y guarda de forma atomica en el INI (archivo
+temporal + rename). Las elecciones hechas en el picker de puerto, el selector de
+FQBN, el catalogo de Placa y el baud seleccionado en Monitor son de sesion: no
+se escriben en `config.ini` hasta que las confirmas explicitamente desde `F2`.
+`F2` no cambia `root` ni `arduino_cli`. Los flags de la linea de comandos siguen
+teniendo prioridad en el siguiente arranque; la TUI lo recuerda en el log.
 
-## Problemas y mapeo de lineas
+## Monitor serie
+
+La pestana Monitor muestra estado abierto/cerrado, puerto y baudios actuales, la
+vista de lineas con scroll al final y los controles:
+
+- **Abrir/Cerrar monitor** (`m` o boton). Al abrir se reinicia la placa (DTR).
+- **Baud**: boton que abre un overlay con la lista ampliada
+  (`300..921600`) y un campo para baudios personalizados; valida `1..4000000`.
+  Si cambias el baud con el monitor abierto, se reinicia con el nuevo valor.
+- **Timestamps on/off**: las lineas nuevas se prefijan con
+  `[HH:MM:SS.mmm]`.
+- **Pausa/Reanudar**: en pausa `take_lines()` queda vacio y las lineas recibidas
+  se siguen acumulando en la cola acotada (1000); al reanudar se drenan sin
+  perder lo encolado.
+- **Limpiar**: vacia la cola del monitor y la vista.
+- **Enviar** con selector de fin de linea `None`/`CR`/`LF`/`CRLF`: si el puerto
+  no esta abierto muestra un error claro; tras enviar limpia el campo.
+
+El drenado corre en `AppController::on_process` aunque estes en otra pestana.
+
+## Problemas y metricas
 
 `arduino-cli` compila una copia en la cache, asi que los errores apuntan a
 `~/.cache/guayaba-arduino-tui/sketches/...`. La app traduce:
@@ -170,8 +251,16 @@ arranque; la TUI lo recuerda en el log.
 - las cabeceras copiadas -> la cabecera de tu carpeta;
 - los errores de librerias -> la ruta absoluta real.
 
-`Enter` sobre un problema abre el editor en esa linea. Si el editor no entiende
-`+N`, se abre el archivo y la linea queda anotada en ACTIVIDAD.
+En la pestana `4 Problemas`, `Enter` sobre un diagnostico abre el editor en esa
+linea. Si el editor no entiende `+N`, se abre el archivo y la linea queda
+anotada en ACTIVIDAD. Si el build falla con diagnosticos, la UI abre la pestana
+Problemas y enfoca la lista.
+
+Al terminar cada job se registra `BuildMetrics` en `BuildMetricsTracker` usando
+como clave la ruta del sketch y la duracion medida desde que arranca hasta que
+termina el job. La pestana muestra FLASH/RAM con barras, bytes, porcentaje y
+delta (`+N B` / `-N B` / `0 B` / `sin referencia`) contra el build anterior del
+mismo sketch, ademas de la duracion y el estado (`OK`, `ERROR`, `CANCELADO`).
 
 ## Cache de sketches
 
@@ -197,10 +286,12 @@ El catalogo para el selector de FQBN se guarda en
 `~/.cache/guayaba-arduino-tui/boards.json` (o bajo `$XDG_CACHE_HOME`). Es un
 JSON reducido con las placas de `arduino-cli board listall --format json`
 (nombre, FQBN y plataforma) y se escribe de forma atomica. Se considera fresca
-durante 24 h: dentro de ese plazo se usa sin
-ejecutar `arduino-cli`; caducada se sigue mostrando mientras se refresca en
-segundo plano. Los presets AVR (Nano con bootloader antiguo/nuevo, Uno y Mega
-2560) siempre estan disponibles aunque falle `arduino-cli` o no haya cache.
+durante 24 h: dentro de ese plazo se usa sin ejecutar `arduino-cli`; caducada se
+sigue mostrando mientras se refresca en segundo plano. Los presets AVR (Nano con
+bootloader antiguo/nuevo, Uno y Mega 2560) siempre estan disponibles aunque falle
+`arduino-cli` o no haya cache. El estado (cargando / cache / error) se ve en la
+pestana Placa y en el selector modal de FQBN; la UI se refresca periodicamente
+sin bloquear el frame.
 
 ## Pruebas
 
@@ -215,11 +306,12 @@ Los tests crean sus directorios temporales en `$TMPDIR` (o en el directorio
 temporal del sistema si no esta definida); no hace falta preparar ninguna
 carpeta.
 
-Cubren el parser JSON, la configuracion y su guardado, el catalogo de placas y
-su cache, el arbol (orden, expansion, filtro), los procesos (timeout y
-cancelacion), el monitor serie con un pty, la conversion de `.cpp` a sketch, el
-parser de errores y tamanos, las acciones de archivo, la busqueda y la
-construccion del comando del editor.
+Cubren el parser JSON, la configuracion y su guardado, la seleccion de
+puerto/FQBN, el catalogo de placas y su cache, el arbol (orden, expansion,
+filtro), los procesos (timeout y cancelacion), el monitor serie con un pty
+(incluido envio, pausa, timestamps y baudios), la conversion de `.cpp` a sketch,
+el parser de errores, tamanos y metricas de build, las acciones de archivo, la
+busqueda y la construccion del comando del editor.
 
 ## Submodulo
 
@@ -245,6 +337,8 @@ cae a `find_package(GuayabaTUIEngine 1.4)`.
 - El editor es externo: la TUI no edita texto por si misma.
 - No hay autocompletado ni resaltado de sintaxis.
 - No administra librerias ni cores de Arduino.
-- `F2` cambia placa/puerto/baudios, pero no el `root` ni `arduino_cli`.
+- `F2` cambia puerto, FQBN, baudios, editor, campana, profundidad y archivos
+  ocultos, pero no `root` ni `arduino_cli`.
 - Los editores graficos necesitan `--wait` (por ejemplo `code --wait`); si no,
   la TUI vuelve antes de que guardes.
+- El monitor serie y los procesos usan termios/fork: Linux solamente.
