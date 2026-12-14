@@ -14,7 +14,7 @@ namespace gatu {
 struct Config {
     std::string root;
     std::string port = "auto";
-    std::string fqbn = "arduino:avr:nano:cpu=atmega328old";
+    std::string fqbn = "auto";
     int baud = 9600;
     std::string arduino_cli = "arduino-cli";
     int max_depth = 4;

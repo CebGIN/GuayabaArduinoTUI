@@ -315,7 +315,7 @@ std::string help_text() {
         << "  --root DIR            directorio raiz del arbol (por defecto: el actual)\n"
         << "  --port DEV            puerto serie, o 'auto' (por defecto: auto)\n"
         << "  --fqbn FQBN           placa/objetivo de arduino-cli\n"
-        << "                        (por defecto: arduino:avr:nano:cpu=atmega328old)\n"
+        << "                        (por defecto: auto; resuelve con la placa detectada)\n"
         << "  --baud N              baudios del monitor serie (por defecto: 9600)\n"
         << "  --arduino-cli RUTA    binario de arduino-cli (por defecto: arduino-cli)\n"
         << "  --editor COMANDO      editor externo (por defecto: $VISUAL/$EDITOR)\n"

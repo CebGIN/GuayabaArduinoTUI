@@ -87,7 +87,7 @@ Opciones:
 ```
 --root DIR            raiz del arbol (por defecto: el directorio actual)
 --port DEV            puerto serie, o 'auto'
---fqbn FQBN           objetivo de arduino-cli
+--fqbn FQBN           objetivo de arduino-cli, o 'auto' (por defecto: auto)
 --baud N              baudios del monitor (9600 por defecto)
 --arduino-cli RUTA    binario de arduino-cli
 --editor COMANDO      editor externo; pisa $VISUAL/$EDITOR
@@ -99,9 +99,11 @@ Opciones:
 --version
 ```
 
-Por defecto el FQBN es `arduino:avr:nano:cpu=atmega328old`, el bootloader viejo
-del Nano. Para un Nano con bootloader nuevo usa
-`--fqbn arduino:avr:nano`, y para otras placas el FQBN que corresponda.
+Por defecto el FQBN es `auto`: se resuelve con la placa que detecte
+`arduino-cli`. Si la placa aparece como desconocida, la app la pide al compilar.
+Para fijar una placa concreta usa `--fqbn` (por ejemplo
+`--fqbn arduino:avr:nano:cpu=atmega328old` para un Nano con bootloader viejo o
+`--fqbn arduino:avr:nano` para uno nuevo).
 
 ## Teclas
 
@@ -141,7 +143,8 @@ root = /home/cebrian/Documentos/Code/URU/Micro/Arduino
 # 'auto' usa el puerto que detecte arduino-cli
 port = auto
 
-fqbn = arduino:avr:nano:cpu=atmega328old
+# 'auto' resuelve con la placa detectada
+fqbn = auto
 arduino_cli = arduino-cli
 baud = 9600
 max_depth = 4

@@ -9,6 +9,13 @@ void run_config_tests() {
     const fs::path directory = make_temp_dir();
     const fs::path ini = directory / "config.ini";
 
+    // Valores por defecto: FQBN automatico y puerto automatico.
+    gatu::Config defaults;
+    CHECK(defaults.port == "auto");
+    CHECK(defaults.fqbn == "auto");
+    CHECK(gatu::help_text().find("--fqbn FQBN") != std::string::npos);
+    CHECK(gatu::help_text().find("por defecto: auto") != std::string::npos);
+
     {
         std::ofstream file(ini);
         file << "# comentario\n"
