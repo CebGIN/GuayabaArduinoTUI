@@ -8,6 +8,7 @@
 
 #include <unistd.h>
 
+#include "BoardProfiles.hpp"
 #include "Json.hpp"
 #include "Process.hpp"
 #include "Selection.hpp"
@@ -111,6 +112,7 @@ BoardInfo detect_port_in_dev(const std::string& wanted) {
 
     const std::vector<fs::path> candidates = serial_candidates();
     for (const fs::path& candidate : candidates) info.ports.push_back(make_dev_port(candidate));
+    fill_usb_by_path(info.ports);
     info.ports = order_ports(std::move(info.ports));
 
     DetectedPort chosen;
@@ -138,6 +140,7 @@ BoardInfo detect_port_in_dev(const std::string& wanted) {
     info.vid = chosen.vid;
     info.pid = chosen.pid;
     info.serial = chosen.serial;
+    info.by_path = chosen.by_path;
     info.can_read = chosen.can_read;
     info.can_write = chosen.can_write;
     if (!info.can_write) {
@@ -406,6 +409,7 @@ void ArduinoService::refresh_board() {
         port.can_read = access(port.address.c_str(), R_OK) == 0;
         port.can_write = access(port.address.c_str(), W_OK) == 0;
     }
+    fill_usb_by_path(info.ports);
     info.ports = order_ports(std::move(info.ports));
 
     int chosen_index = -1;
@@ -461,6 +465,7 @@ void ArduinoService::refresh_board() {
     info.vid = picked.vid;
     info.pid = picked.pid;
     info.serial = picked.serial;
+    info.by_path = picked.by_path;
 
     info.can_read = picked.can_read;
     info.can_write = picked.can_write;

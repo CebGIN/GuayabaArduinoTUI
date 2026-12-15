@@ -6,6 +6,7 @@ int main() {
     run_appstate_tests();
     run_selection_tests();
     run_board_catalog_tests();
+    run_board_profiles_tests();
     run_tree_tests();
     run_process_tests();
     run_serial_tests();

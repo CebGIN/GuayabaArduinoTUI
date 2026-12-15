@@ -29,6 +29,7 @@ add_library(guayaba_arduino_core STATIC
     src/Config.cpp
     src/Selection.cpp
     src/BoardCatalog.cpp
+    src/BoardProfiles.cpp
     src/Process.cpp
     src/TreeModel.cpp
     src/SketchRepository.cpp
@@ -74,6 +75,7 @@ if(GUAYABA_ARDUINO_TUI_TESTS)
         tests/test_appstate.cpp
         tests/test_selection.cpp
         tests/test_board_catalog.cpp
+        tests/test_board_profiles.cpp
         tests/test_tree.cpp
         tests/test_process.cpp
         tests/test_serial.cpp

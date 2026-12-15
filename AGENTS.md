@@ -55,7 +55,9 @@ Owned targets (`guayaba_arduino_core`, `guayaba-arduino-tui`, tests) build with
   - `SketchPanel.*`: filter + `TreeView`, activity log scroll, selected sketch
     status and last job output.
   - `BoardPanel.*`: active port/board/FQBN info, port-picker button, settings
-    button, FQBN catalog search/list/actions.
+    button, `Guardar placa (F4)` button, saved-board profile list (`MIS PLACAS`)
+    with connection state per profile + rename/delete buttons, and FQBN catalog
+    search/list/actions in a nested split.
   - `MonitorPanel.*`: `SerialMonitor`, transcript view, open/close, baud picker
     trigger, timestamps, pause, clear, send field + line-ending selector.
   - `ProblemsPanel.*`: diagnostics list, FLASH/RAM bars with deltas, job status
@@ -82,15 +84,33 @@ Owned targets (`guayaba_arduino_core`, `guayaba-arduino-tui`, tests) build with
   left/right in settings, any key in help, etc.).
 - **Selection/focus flow**: `Selection.hpp` owns `SessionSelection{port,fqbn}`,
   `choose_port()` (explicit config port > valid session port > needs_picker) and
-  `resolve_fqbn()` (explicit config fqbn > detected board > session fqbn >
-  needs_selection). Session selections are never written to config.ini.
-  `AppController::begin_action()` orchestrates pending actions across overlays:
-  upload/monitor ensure port first (open port picker if needed), then resolve
-  FQBN (open FQBN picker if needed), call `service.set_fqbn(resolved)` before
-  any job, and resume the same action after the overlay closes. `--port`
-  explicit skips the startup picker. The runtime `ArduinoService` port/fqbn are
-  kept synced with config/session so monitor and scanner point at the active
-  port.
+  `resolve_fqbn()` (explicit config fqbn > explicit session choice/profile >
+  detected board > needs_selection). Session selections are never written to
+  config.ini. `AppController::begin_action()` orchestrates pending actions
+  across overlays: upload/monitor ensure port first (open port picker if
+  needed), then resolve FQBN (open FQBN picker if needed), call
+  `service.set_fqbn(resolved)` before any job, and resume the same action after
+  the overlay closes. `--port` explicit skips the startup picker. The runtime
+  `ArduinoService` port/fqbn are kept synced with config/session so monitor and
+  scanner point at the active port.
+- **Board profiles**: `BoardProfiles.*` (headless core) persists
+  `alias + fqbn + board_name + vid/pid/serial/by_path` in
+  `<config_dir>/perfiles.ini` (atomic `.tmp` + rename; config dir via
+  `default_profiles_path()` in `Config`). It validates aliases/FQBNs, parses
+  corrupt files with warnings, and exposes
+  `resolve_profile_port(profile, detected_ports)`: serial+VID/PID first, then
+  VID/PID (excluding ports with a different serial), tie-break by `by_path`
+  from `/dev/serial/by-path`, `Ambiguous` with candidates or `NotFound`.
+  `ArduinoService` fills `DetectedPort::by_path` on every scan. `AppController`
+  tracks `active_profile_alias`; applying a profile sets session FQBN/port and
+  refreshes UIs; before upload/monitor actions it re-resolves the profile port
+  (opening a filtered port picker on ambiguity). Manual port/FQBN changes clear
+  the active alias; renaming the active profile updates it. Profile operations:
+  `F4` save current board (requires active port + resolved FQBN, confirm on
+  overwrite), `F6` rename, `Delete` remove (F6/Delete only in Placa tab), all
+  via modal text/confirm overlays. Saved profiles also appear first in the FQBN
+  picker and as `[perfil: alias]` hints in the port picker. Explicit config/CLI
+  port or fqbn still wins and is logged.
 - `ArduinoService` owns a job worker plus a port scanner polling every 2 s.
   `arduino-cli` is never called from the UI thread. Worker progress reaches the
   UI only as `SharedState` snapshots (`std::mutex`, generation counter), read
@@ -128,10 +148,13 @@ Owned targets (`guayaba_arduino_core`, `guayaba-arduino-tui`, tests) build with
   flags. `F2` settings overlay rewrites the INI atomically (sibling `.tmp` then
   rename) for port, fqbn, baud, editor, bell, max_depth, show_hidden but not
   `root`/`arduino_cli`. Applying settings updates the tree model (recreated for
-  depth/hidden changes), monitor baud, service port/fqbn and rescans.
-- Default FQBN is `auto` (resolved from detected board, or session choice, or
-  FQBN picker at compile); default port is `auto` (always opens the port picker
-  at startup unless `--port`/config explicit). AVR Nano old bootloader preset is
+  depth/hidden changes), monitor baud, service port/fqbn and rescans; changing
+  config port/fqbn clears `active_profile_alias`. Saved board profiles live in a
+  separate `<config_dir>/perfiles.ini`, never in `config.ini`.
+- Default FQBN is `auto` (resolved from detected board, or explicit session
+  profile/catalog/picker choice, or FQBN picker at compile); default port is
+  `auto` (always opens the port picker at startup unless `--port`/config
+  explicit). AVR Nano old bootloader preset is
   `arduino:avr:nano:cpu=atmega328old`.
 - External editor run suspends/resumes the terminal
   (`SceneManager::suspend_terminal()`); graphical editors need `--wait`.

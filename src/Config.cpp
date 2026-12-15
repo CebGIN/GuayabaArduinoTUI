@@ -96,6 +96,10 @@ std::string default_config_path() {
     return xdg_dir("XDG_CONFIG_HOME", "/.config") + "/guayaba-arduino-tui/config.ini";
 }
 
+std::string default_profiles_path() {
+    return xdg_dir("XDG_CONFIG_HOME", "/.config") + "/guayaba-arduino-tui/perfiles.ini";
+}
+
 std::string default_cache_dir() {
     return xdg_dir("XDG_CACHE_HOME", "/.cache") + "/guayaba-arduino-tui";
 }

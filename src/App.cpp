@@ -21,6 +21,7 @@
 #include "AppState.hpp"
 #include "ArduinoService.hpp"
 #include "BoardCatalog.hpp"
+#include "BoardProfiles.hpp"
 #include "BuildMetrics.hpp"
 #include "Config.hpp"
 #include "EditorLauncher.hpp"
@@ -62,6 +63,34 @@ std::string trim_copy(const std::string& text) {
     if (first == std::string::npos) return {};
     const std::size_t last = text.find_last_not_of(" \t\r\n");
     return text.substr(first, last - first + 1);
+}
+
+std::string lower_copy(const std::string& text) {
+    std::string out = text;
+    for (char& ch : out) {
+        const unsigned char value = static_cast<unsigned char>(ch);
+        if (value >= 'A' && value <= 'Z') ch = static_cast<char>(value - 'A' + 'a');
+    }
+    return out;
+}
+
+bool alias_same(const std::string& a, const std::string& b) {
+    return lower_copy(trim_copy(a)) == lower_copy(trim_copy(b));
+}
+
+bool text_matches_query(const std::string& haystack, const std::string& query) {
+    const std::string hay = lower_copy(haystack);
+    const std::string needle = lower_copy(trim_copy(query));
+    return needle.empty() || hay.find(needle) != std::string::npos;
+}
+
+std::string profile_identity_summary(const BoardProfile& profile) {
+    if (!profile.serial.empty()) return "SN " + profile.serial;
+    if (!profile.vid.empty() && !profile.pid.empty()) {
+        return "VID:PID " + profile.vid + ":" + profile.pid;
+    }
+    if (!profile.by_path.empty()) return "USB " + profile.by_path;
+    return "sin identificadores USB";
 }
 
 bool is_explicit(const std::string& value) {
@@ -114,9 +143,17 @@ private:
         Rename,
         Duplicate,
         BoardCustomFqbn,
+        ProfileSave,
+        ProfileRename,
         SettingsFqbn,
         SettingsBaud,
         SettingsEditor,
+    };
+
+    enum class ConfirmAction {
+        DeleteFile,
+        DeleteProfile,
+        OverwriteProfile,
     };
 
     enum class PendingAction {
@@ -143,6 +180,7 @@ public:
         // El constructor lee la cache TTL y lanza refresh() en segundo plano si
         // falta o caduco; no se fuerza una recarga que ignoraria la cache fresca.
         board_catalog = std::make_unique<BoardCatalog>(options);
+        board_profiles = std::make_unique<BoardProfiles>();
     }
 
     ~AppController() override {
@@ -160,6 +198,14 @@ public:
         for (const std::string& warning : config.warnings) {
             log_line("[config] " + warning);
         }
+
+        std::vector<std::string> profile_warnings;
+        board_profiles->load(&profile_warnings);
+        for (const std::string& warning : profile_warnings) {
+            log_line("[perfil] " + warning);
+        }
+        log_line("[perfil] " + std::to_string(board_profiles->all().size())
+                 + " placa(s) guardada(s) en " + board_profiles->path());
 
         rebuild_tree();
         refresh_catalog_state(true);
@@ -225,6 +271,13 @@ public:
             case Key::DIGIT_2: select_tab(1, true); break;
             case Key::DIGIT_3: select_tab(2, true); break;
             case Key::DIGIT_4: select_tab(3, true); break;
+            case Key::F4: open_save_profile(); break;
+            case Key::F6:
+                if (current_tab == 1) begin_rename_profile();
+                break;
+            case Key::DELETE:
+                if (current_tab == 1) begin_delete_profile();
+                break;
             case Key::TAB:
                 if (event.shift) {
                     FocusManager::get_instance().focus_prev();
@@ -264,6 +317,7 @@ private:
     std::unique_ptr<TreeModel> model;
     std::unique_ptr<ArduinoService> service;
     std::unique_ptr<BoardCatalog> board_catalog;
+    std::unique_ptr<BoardProfiles> board_profiles;
     std::unique_ptr<SketchPanel> sketch_panel;
     std::unique_ptr<BoardPanel> board_panel;
     std::unique_ptr<MonitorPanel> monitor_panel;
@@ -271,6 +325,10 @@ private:
     std::unique_ptr<SettingsPanel> settings_panel;
     BuildMetricsTracker metrics_tracker;
     SessionSelection session;
+    std::string active_profile_alias;
+    BoardProfile pending_profile;
+    std::string pending_profile_alias;
+    ConfirmAction confirm_action = ConfirmAction::DeleteFile;
 
     NodeRef<PanelContainer> background;
     NodeRef<Label> header;
@@ -287,9 +345,14 @@ private:
     std::vector<std::string> action_ids;
     std::vector<std::string> new_template_keys;
     std::vector<std::string> port_picker_addresses;
+    std::vector<std::string> port_picker_filter;
+    std::string port_picker_hint;
+    std::string port_picker_keep_profile;
     std::vector<BoardEntry> fqbn_picker_entries;
+    std::vector<BoardProfile> fqbn_picker_profiles;
 
     NodeRef<Label> text_title_label;
+    NodeRef<Label> text_context;
     NodeRef<LineEdit> text_edit;
     NodeRef<Label> text_footer;
     NodeRef<LineEdit> search_query;
@@ -542,6 +605,20 @@ private:
         if (auto* button = board_panel->settings_button_ref().get()) {
             button->connect_signal("clicked", [this] { open_settings(); });
         }
+        if (auto* button = board_panel->save_button_ref().get()) {
+            button->connect_signal("clicked", [this] { open_save_profile(); });
+        }
+        if (auto* button = board_panel->rename_button_ref().get()) {
+            button->connect_signal("clicked", [this] { begin_rename_profile(); });
+        }
+        if (auto* button = board_panel->delete_button_ref().get()) {
+            button->connect_signal("clicked", [this] { begin_delete_profile(); });
+        }
+        if (auto* list = board_panel->profile_list_ref().get()) {
+            list->connect_signal<int>("item_activated", [this](int index) {
+                activate_profile_by_index(index);
+            });
+        }
         if (auto* button = board_panel->auto_button_ref().get()) {
             button->connect_signal("clicked", [this] { use_automatic_fqbn(); });
         }
@@ -741,7 +818,9 @@ private:
                 if (auto* view = sketch_panel->tree_ref().get()) view->grab_focus();
                 break;
             case 1:
-                if (auto* list = board_panel->catalog_list_ref().get()) {
+                if (board_panel->has_profiles()) {
+                    if (auto* list = board_panel->profile_list_ref().get()) list->grab_focus();
+                } else if (auto* list = board_panel->catalog_list_ref().get()) {
                     list->grab_focus();
                 } else if (auto* button = board_panel->port_button_ref().get()) {
                     button->grab_focus();
@@ -792,12 +871,24 @@ private:
             fallback.vid = board.vid;
             fallback.pid = board.pid;
             fallback.serial = board.serial;
+            fallback.by_path = board.by_path;
             fallback.board_name = board.matching_board;
             fallback.fqbn = board.matching_fqbn;
             fallback.can_read = board.can_read;
             fallback.can_write = board.can_write;
         }
         return fallback;
+    }
+
+    std::string board_display_name(const BoardInfo& board,
+                                   const DetectedPort& active) const {
+        std::string name = !active.board_name.empty() ? active.board_name
+                                                      : board.matching_board;
+        if (name.empty() && !active_profile_alias.empty() && board_profiles) {
+            const BoardProfile* profile = board_profiles->find(active_profile_alias);
+            if (profile != nullptr) name = profile->board_name;
+        }
+        return name;
     }
 
     FqbnResolution current_fqbn_resolution(const BoardInfo& board,
@@ -813,7 +904,9 @@ private:
         const bool detected = !port.fqbn.empty() || !board.matching_fqbn.empty();
         std::string text = resolution.fqbn;
         if (is_explicit(config.fqbn)) text += " (config)";
-        else if (detected) text += " (auto)";
+        else if (!active_profile_alias.empty() && !session.fqbn.empty()) {
+            text += " (perfil)";
+        } else if (detected) text += " (auto)";
         else text += " (sesion)";
         return text;
     }
@@ -830,6 +923,44 @@ private:
         begin_action(PendingAction::UploadAndMonitor);
     }
 
+    // Si hay un perfil activo, recalcula su puerto antes de una accion que lo
+    // necesita. Devuelve true si ya abrio el picker filtrado por ambiguedad.
+    bool sync_profile_port_for_action(PendingAction action) {
+        if (active_profile_alias.empty() || !board_profiles) return false;
+        const BoardProfile* profile = board_profiles->find(active_profile_alias);
+        if (profile == nullptr) {
+            active_profile_alias.clear();
+            return false;
+        }
+        const BoardInfo board = state->board_snapshot();
+        const ProfilePortResolution match = resolve_profile_port(*profile, board.ports);
+        if (match.state == ProfilePortState::Matched) {
+            if (!is_explicit(config.port) && session.port != match.address) {
+                session.port = match.address;
+                service->set_port(match.address);
+            }
+            return false;
+        }
+        if (match.state == ProfilePortState::Ambiguous) {
+            if (!is_explicit(config.port)) {
+                session.port.clear();
+                service->set_port("auto");
+            }
+            pending_action = action;
+            open_port_picker(
+                action, match.candidates,
+                "Varias placas coinciden con \"" + profile->alias + "\"; elige el puerto.",
+                profile->alias);
+            return true;
+        }
+        // No se reutiliza un puerto de sesion que podria pertenecer a otra placa.
+        if (!is_explicit(config.port)) {
+            session.port.clear();
+            service->set_port("auto");
+        }
+        return false;
+    }
+
     void begin_action(PendingAction action) {
         if (action == PendingAction::None) return;
 
@@ -838,6 +969,7 @@ private:
                 select_tab(2, true);
                 return;
             }
+            if (sync_profile_port_for_action(action)) return;
             const BoardInfo board = state->board_snapshot();
             const PortChoice port_choice =
                 choose_port(board.ports, config.port, session);
@@ -858,6 +990,10 @@ private:
         if (service->busy()) {
             log_line("[!] hay un trabajo en curso");
             return;
+        }
+
+        if (action == PendingAction::Upload || action == PendingAction::UploadAndMonitor) {
+            if (sync_profile_port_for_action(action)) return;
         }
 
         const BoardInfo board = state->board_snapshot();
@@ -940,9 +1076,23 @@ private:
             + "|" + config.fqbn + "|" + session.port + "|" + session.fqbn + "|"
             + (board.present ? "1" : "0") + "|" + board.port + "|"
             + board.matching_board + "|" + board.matching_fqbn + "|"
-            + board.vid + "|" + board.pid + "|" + board.serial;
+            + board.vid + "|" + board.pid + "|" + board.serial + "|"
+            + active_profile_alias + "|";
+        if (board_profiles) {
+            for (const BoardProfile& profile : board_profiles->all()) {
+                signature += profile.alias + "@" + profile.fqbn + "@" + profile.vid
+                    + "@" + profile.pid + "@" + profile.serial + "@" + profile.by_path + ";";
+            }
+        }
+        signature += "|";
+        for (const DetectedPort& port : board.ports) {
+            signature += port.address + "@" + port.vid + "@" + port.pid + "@"
+                + port.serial + "@" + port.by_path + ";";
+        }
         if (!force && signature == last_board_tab_signature) return;
         last_board_tab_signature = signature;
+
+        refresh_board_profiles(board);
 
         std::vector<std::string> lines;
         const std::string shown_address = address.empty() ? "(sin puerto)" : address;
@@ -950,10 +1100,11 @@ private:
         lines.push_back("USB: VID " + (active.vid.empty() ? "?" : active.vid)
                         + " PID " + (active.pid.empty() ? "?" : active.pid));
         lines.push_back("Serial: " + (active.serial.empty() ? "?" : active.serial));
-        const std::string board_name =
-            !active.board_name.empty() ? active.board_name : board.matching_board;
+        const std::string board_name = board_display_name(board, active);
         lines.push_back("Placa: " + (board_name.empty() ? "no identificada" : board_name));
         lines.push_back("FQBN: " + fqbn_display(board, address));
+        lines.push_back("Perfil: "
+                        + (active_profile_alias.empty() ? "(ninguno)" : active_profile_alias));
         const bool can_read = active.can_read || active.can_write;
         const bool can_write = active.can_write;
         const bool has_port = !address.empty();
@@ -984,6 +1135,9 @@ private:
         if (is_explicit(config.fqbn)) {
             mode = "FQBN fijo por config; F2 > FQBN: auto";
             mode_color = ui::palette::kWarning;
+        } else if (!active_profile_alias.empty() && !session.fqbn.empty()) {
+            mode = "Perfil: " + active_profile_alias + " · FQBN guardado";
+            mode_color = ui::palette::kAccentGreen;
         } else if (!session.fqbn.empty()) {
             mode = "FQBN sesion: " + session.fqbn;
             mode_color = ui::palette::kAccentGreen;
@@ -996,6 +1150,12 @@ private:
         }
         board_panel->set_mode(ui::truncate_text(mode, 37), mode_color);
         refresh_header();
+    }
+
+    void refresh_board_profiles(const BoardInfo& board) {
+        if (!board_panel || !board_profiles) return;
+        board_panel->set_profiles(board_profiles->all(), active_profile_alias,
+                                  board.ports);
     }
 
     void update_board_catalog_list() {
@@ -1072,6 +1232,7 @@ private:
             return;
         }
         const std::string value = entries[static_cast<std::size_t>(index)].fqbn;
+        active_profile_alias.clear();
         session.fqbn = value;
         service->set_fqbn(value);
         log_line("[placa] FQBN de sesion: " + value);
@@ -1089,11 +1250,188 @@ private:
                      + "); usa F2 > FQBN: auto para volver a automatico");
             return;
         }
+        active_profile_alias.clear();
         session.fqbn.clear();
         log_line("[placa] FQBN automatico (se detecta la placa)");
         service->set_fqbn("auto");
         refresh_board_tab(true);
         update_board_catalog_list();
+    }
+
+    // --- Perfiles de placa ---------------------------------------------------
+
+    void activate_profile_by_index(int index) {
+        if (!board_profiles) return;
+        const std::vector<BoardProfile>& profiles = board_profiles->all();
+        if (index < 0 || index >= static_cast<int>(profiles.size())) return;
+        apply_profile(profiles[static_cast<std::size_t>(index)], PendingAction::None);
+    }
+
+    // Aplica alias + FQBN y resuelve el puerto por identificadores USB.
+    bool apply_profile(const BoardProfile& profile, PendingAction action) {
+        if (service->busy()) {
+            log_line("[!] hay un trabajo en curso; espera para cambiar de placa");
+            return false;
+        }
+
+        const BoardInfo board = state->board_snapshot();
+        const std::string old_runtime_port = runtime_port_value();
+        const bool monitor_open = monitor_panel && monitor_panel->is_open();
+
+        active_profile_alias = profile.alias;
+        session.fqbn = profile.fqbn;
+        service->set_fqbn(is_explicit(config.fqbn) ? config.fqbn : profile.fqbn);
+        if (is_explicit(config.fqbn)) {
+            log_line("[!] FQBN fijo por config (" + config.fqbn
+                     + "); F2 > FQBN: auto para usar el del perfil");
+        }
+
+        const ProfilePortResolution match = resolve_profile_port(profile, board.ports);
+        std::string state_text;
+        if (match.state == ProfilePortState::Matched) {
+            if (is_explicit(config.port)) {
+                log_line("[!] puerto fijo por config/--port: " + config.port
+                         + " (el perfil corresponde a " + match.address + ")");
+            } else {
+                session.port = match.address;
+                service->set_port(match.address);
+            }
+            state_text = "en " + match.address;
+        } else if (match.state == ProfilePortState::Ambiguous) {
+            if (!is_explicit(config.port)) {
+                session.port.clear();
+                service->set_port("auto");
+            }
+            state_text = "varias placas coinciden ("
+                + std::to_string(match.candidates.size()) + ")";
+        } else {
+            if (!is_explicit(config.port)) {
+                session.port.clear();
+                service->set_port("auto");
+            }
+            state_text = "placa no detectada; el puerto se pedira al subir";
+        }
+
+        log_line("[perfil] \"" + profile.alias + "\" aplicado: " + profile.fqbn
+                 + " · " + state_text);
+
+        if (monitor_open) {
+            if (match.state == ProfilePortState::Matched
+                && old_runtime_port != runtime_port_value()) {
+                monitor_panel->restart_if_open();
+            } else if (match.state != ProfilePortState::Matched) {
+                monitor_panel->stop();
+            }
+        }
+
+        refresh_board_tab(true);
+        update_board_catalog_list();
+        refresh_header();
+        update_status();
+
+        if (match.state == ProfilePortState::Ambiguous) {
+            open_port_picker(
+                action, match.candidates,
+                "Varias placas coinciden con \"" + profile.alias + "\"; elige el puerto.",
+                profile.alias);
+            return true;
+        }
+        if (action != PendingAction::None) {
+            pending_action = action;
+            begin_action(action);
+        }
+        return true;
+    }
+
+    bool save_pending_profile(const std::string& alias, std::string* error) {
+        pending_profile.alias = trim_copy(alias);
+        if (!board_profiles->upsert(pending_profile, error)) return false;
+        active_profile_alias = pending_profile.alias;
+        log_line("[perfil] guardada \"" + pending_profile.alias + "\" ("
+                 + pending_profile.fqbn + " · "
+                 + profile_identity_summary(pending_profile) + ")");
+        refresh_board_tab(true);
+        update_board_catalog_list();
+        refresh_header();
+        update_status();
+        return true;
+    }
+
+    void open_save_profile() {
+        if (!board_profiles) return;
+        const BoardInfo board = state->board_snapshot();
+        const std::string address = active_port_address(board);
+        const DetectedPort port = find_port(board, address);
+        const FqbnResolution resolution = current_fqbn_resolution(board, address);
+
+        if (resolution.needs_selection || resolution.fqbn.empty()) {
+            log_line("[!] elige primero el FQBN de la placa en el catalogo o con"
+                     " FQBN personalizado; despues pulsa F4 para guardarla");
+            select_tab(1, false);
+            if (auto* list = board_panel->catalog_list_ref().get()) list->grab_focus();
+            return;
+        }
+        if (address.empty()) {
+            log_line("[!] no hay placa detectada: conectala por USB para guardar su perfil");
+            select_tab(1, false);
+            return;
+        }
+        const bool has_identity = (!port.vid.empty() && !port.pid.empty())
+            || !port.serial.empty() || !port.by_path.empty();
+        if (!has_identity) {
+            log_line("[!] la placa en " + address
+                     + " no reporta VID/PID, serial ni ruta USB; no se puede identificar");
+            return;
+        }
+
+        const std::string board_name = !port.board_name.empty()
+            ? port.board_name : board.matching_board;
+        pending_profile = BoardProfile{};
+        pending_profile.fqbn = resolution.fqbn;
+        pending_profile.board_name = board_name;
+        pending_profile.vid = port.vid;
+        pending_profile.pid = port.pid;
+        pending_profile.serial = port.serial;
+        pending_profile.by_path = port.by_path;
+
+        std::string context = "Placa: "
+            + (board_name.empty() ? std::string("(sin nombre)") : board_name)
+            + "  [" + pending_profile.fqbn + "]\n"
+            + "Puerto actual: " + address + "  ·  "
+            + profile_identity_summary(pending_profile);
+        if (port.serial.empty()) {
+            context += "\nSin serial unico: si hay varias placas iguales se pedira elegir.";
+        }
+        open_text_overlay(TextPurpose::ProfileSave, "GUARDAR PLACA (ALIAS)",
+                          active_profile_alias, context);
+    }
+
+    void begin_rename_profile() {
+        if (!board_panel || !board_profiles) return;
+        const BoardProfile* profile = board_panel->selected_profile();
+        if (profile == nullptr) {
+            log_line("[!] selecciona una placa guardada en MIS PLACAS para renombrar");
+            return;
+        }
+        pending_profile_alias = profile->alias;
+        open_text_overlay(TextPurpose::ProfileRename, "RENOMBRAR PLACA",
+                          profile->alias);
+    }
+
+    void begin_delete_profile() {
+        if (!board_panel || !board_profiles) return;
+        const BoardProfile* profile = board_panel->selected_profile();
+        if (profile == nullptr) {
+            log_line("[!] selecciona una placa guardada en MIS PLACAS para eliminar");
+            return;
+        }
+        pending_profile_alias = profile->alias;
+        const std::string model = profile->board_name.empty()
+            ? profile->fqbn : profile->board_name + "  [" + profile->fqbn + "]";
+        const std::string message = "Eliminar el perfil \"" + profile->alias
+            + "\"?\n\n" + model + "\n\nLa placa fisica no se toca; solo se olvida el alias.";
+        open_confirm_overlay("ELIMINAR PLACA GUARDADA", message,
+                             "Eliminar (y)", ConfirmAction::DeleteProfile);
     }
 
     // --- Board info / shared state ------------------------------------------
@@ -1236,12 +1574,26 @@ private:
         const std::string address = active_port_address(board);
         const DetectedPort active = find_port(board, address);
         const std::string shown_port = address.empty() ? "(sin puerto)" : address;
-        const std::string board_name =
-            !active.board_name.empty() ? active.board_name : board.matching_board;
-        const std::string shown_board = board_name.empty() ? "sin placa" : board_name;
-        const std::string shown_fqbn = fqbn_display(board, address);
-        std::string board_text = "Puerto: " + shown_port + "  ·  Placa: " + shown_board
-            + "  ·  FQBN: " + shown_fqbn;
+        const std::string board_name = board_display_name(board, active);
+        std::string shown_board = board_name.empty() ? "sin placa" : board_name;
+        if (!active_profile_alias.empty()) {
+            shown_board += " [" + active_profile_alias + "]";
+        }
+        std::string shown_fqbn = fqbn_display(board, address);
+        static const std::string profile_suffix = " (perfil)";
+        if (!active_profile_alias.empty() && !is_explicit(config.fqbn)
+            && shown_fqbn.size() >= profile_suffix.size()
+            && shown_fqbn.compare(shown_fqbn.size() - profile_suffix.size(),
+                                  profile_suffix.size(), profile_suffix) == 0) {
+            shown_fqbn.resize(shown_fqbn.size() - profile_suffix.size());
+        }
+        std::string board_text = "Puerto: " + shown_port + " · ";
+        if (!active_profile_alias.empty()) {
+            board_text += shown_board;
+        } else {
+            board_text += "Placa: " + shown_board;
+        }
+        board_text += " · FQBN: " + shown_fqbn;
         board_text = ui::truncate_text(board_text, 78);
         if (board_text != last_header_board_text) {
             last_header_board_text = board_text;
@@ -1364,6 +1716,7 @@ private:
                 break;
             case OverlayKind::Text:
                 text_title_label = {};
+                text_context = {};
                 text_edit = {};
                 text_footer = {};
                 break;
@@ -1381,6 +1734,9 @@ private:
                 port_picker_rescan = {};
                 port_picker_continue = {};
                 port_picker_signature.clear();
+                port_picker_filter.clear();
+                port_picker_hint.clear();
+                port_picker_keep_profile.clear();
                 break;
             case OverlayKind::FqbnPicker:
                 fqbn_picker_context = {};
@@ -1390,6 +1746,7 @@ private:
                 fqbn_custom_edit = {};
                 fqbn_picker_footer = {};
                 fqbn_picker_signature.clear();
+                fqbn_picker_profiles.clear();
                 break;
             case OverlayKind::BaudPicker:
                 baud_picker_list = {};
@@ -1526,12 +1883,16 @@ private:
             "- a            acciones: editar, duplicar, renombrar, borrar...\n"
             "- g            buscar texto en todos los archivos\n"
             "\n"
-            "PLACA, MONITOR Y AJUSTES\n"
+            "PLACA, PERFILES, MONITOR Y AJUSTES\n"
             "- m            abrir/cerrar el monitor serie\n"
+            "- F4           guardar placa actual (alias + FQBN + IDs USB)\n"
+            "- En pestana 2: Enter aplica perfil guardado; F6 renombra;\n"
+            "  Supr elimina. El puerto se resuelve por VID/PID/serial.\n"
             "- F2           puerto, FQBN, baudios, editor, campana, arbol...\n"
             "- El picker de puerto se abre al arrancar si port=auto;\n"
-            "  --port DEV lo salta. La seleccion de sesion no se guarda.\n"
-            "- Si la placa es desconocida, al compilar se pide el FQBN.\n"
+            "  --port DEV lo salta. Las elecciones de sesion no se guardan.\n"
+            "- Si la placa es desconocida, al compilar se pide el FQBN\n"
+            "  (tus perfiles guardados aparecen primero en el selector).\n"
             "\n"
             "SALIR\n"
             "- q            salir de la TUI   ·   Esc cierra overlays/filtro\n"
@@ -1601,9 +1962,12 @@ private:
         const bool old_tree_options =
             config.max_depth != updated.max_depth || config.show_hidden != updated.show_hidden;
         const std::string filter_text = model->filter();
+        const bool config_selection_changed =
+            config.port != updated.port || config.fqbn != updated.fqbn;
 
         config = updated;
         active_editor = resolve_editor(config.editor);
+        if (config_selection_changed) active_profile_alias.clear();
 
         if (old_tree_options) {
             const fs::path keep = selected_path;
@@ -1829,19 +2193,27 @@ private:
     // --- Overlays: text input ------------------------------------------------
 
     void open_text_overlay(TextPurpose purpose, const std::string& title,
-                           const std::string& initial) {
+                           const std::string& initial,
+                           const std::string& context = {}) {
         active_text_purpose = purpose;
         ui::DialogLayout layout =
-            ui::make_dialog("text_overlay", 0.15f, 0.85f, 0.30f, 0.68f);
+            ui::make_dialog("text_overlay", 0.15f, 0.85f, 0.28f, 0.74f);
         NodeRef<PanelContainer> panel = layout.panel;
         text_title_label = ui::add_stretched_label(
             layout.body, "text_title", title, ui::palette::kAccentCyan, 1);
+        if (!context.empty()) {
+            text_context = ui::add_stretched_label(
+                layout.body, "text_context", context, ui::palette::kText, 3);
+        } else {
+            text_context = {};
+        }
         text_edit = ui::add_line_edit(layout.body, "text_edit");
         text_footer = ui::add_stretched_label(
             layout.body, "text_footer", "Enter confirma   Esc cancela",
             ui::palette::kMuted, 1);
 
         NodeRef<Label> title_ref = text_title_label;
+        NodeRef<Label> context_ref = text_context;
         NodeRef<LineEdit> edit_ref = text_edit;
         NodeRef<Label> footer_ref = text_footer;
         if (auto* edit = edit_ref.get()) {
@@ -1855,9 +2227,12 @@ private:
 
         push_overlay_node(
             std::move(layout.root), OverlayKind::Text, modal_options(),
-            [panel, title_ref, edit_ref, footer_ref](Node&) {
+            [panel, title_ref, context_ref, edit_ref, footer_ref](Node&) {
                 ui::style_dialog_panel(*panel.get());
                 title_ref->set_text_color(ui::palette::kAccentCyan);
+                if (auto* label = context_ref.get()) {
+                    label->set_text_color(ui::palette::kText);
+                }
                 ui::style_line_edit(*edit_ref.get());
                 footer_ref->set_text_color(ui::palette::kMuted);
             });
@@ -1888,6 +2263,75 @@ private:
     }
 
     void on_text_submitted(const std::string& text) {
+        if (active_text_purpose == TextPurpose::ProfileSave) {
+            std::string error;
+            const std::string alias = trim_copy(text);
+            if (profile_alias_error(alias, &error)) {
+                if (auto* label = text_footer.get()) {
+                    label->set_text(ui::truncate_text(error, 60));
+                    label->set_text_color(ui::palette::kError);
+                }
+                return;
+            }
+            pending_profile.alias = alias;
+            const BoardProfile* existing = board_profiles->find(alias);
+            if (existing != nullptr) {
+                const std::string message = "Ya existe una placa guardada con alias \""
+                    + existing->alias + "\".\n\n"
+                    + (existing->board_name.empty()
+                        ? existing->fqbn : existing->board_name)
+                    + "  [" + existing->fqbn + "]\n\n"
+                    + "Sobrescribirla con la placa actual?";
+                close_top_overlay();
+                open_confirm_overlay("SOBRESCRIBIR PLACA", message,
+                                     "Sobrescribir (y)",
+                                     ConfirmAction::OverwriteProfile);
+                return;
+            }
+            if (!save_pending_profile(alias, &error)) {
+                log_line("[!] " + error);
+                if (auto* label = text_footer.get()) {
+                    label->set_text(ui::truncate_text(error, 60));
+                    label->set_text_color(ui::palette::kError);
+                }
+                return;
+            }
+            close_top_overlay();
+            return;
+        }
+        if (active_text_purpose == TextPurpose::ProfileRename) {
+            std::string error;
+            const std::string alias = trim_copy(text);
+            if (profile_alias_error(alias, &error)) {
+                if (auto* label = text_footer.get()) {
+                    label->set_text(ui::truncate_text(error, 60));
+                    label->set_text_color(ui::palette::kError);
+                }
+                return;
+            }
+            const std::string old_alias = pending_profile_alias;
+            if (alias_same(old_alias, alias) && old_alias == alias) {
+                close_top_overlay();
+                return;
+            }
+            if (!board_profiles->rename(old_alias, alias, &error)) {
+                log_line("[!] " + error);
+                if (auto* label = text_footer.get()) {
+                    label->set_text(ui::truncate_text(error, 60));
+                    label->set_text_color(ui::palette::kError);
+                }
+                return;
+            }
+            if (alias_same(active_profile_alias, old_alias)) {
+                active_profile_alias = alias;
+            }
+            log_line("[perfil] renombrado \"" + old_alias + "\" -> \"" + alias + "\"");
+            close_top_overlay();
+            refresh_board_tab(true);
+            update_board_catalog_list();
+            refresh_header();
+            return;
+        }
         if (active_text_purpose == TextPurpose::SettingsFqbn) {
             std::string error;
             if (!valid_fqbn_text(text, error)) {
@@ -1937,6 +2381,7 @@ private:
                 return;
             }
             const std::string value = trim_copy(text);
+            active_profile_alias.clear();
             session.fqbn = value;
             service->set_fqbn(value);
             log_line("[placa] FQBN de sesion: " + value);
@@ -1972,26 +2417,23 @@ private:
 
     // --- Overlays: confirm delete --------------------------------------------
 
-    void begin_delete() {
-        if (selected_path.empty()) {
-            log_line("[!] selecciona un archivo o carpeta");
-            return;
-        }
-        pending_path = selected_path;
+    void open_confirm_overlay(const std::string& title_text,
+                              const std::string& message,
+                              const std::string& action_label,
+                              ConfirmAction action) {
+        confirm_action = action;
         ui::DialogLayout layout =
-            ui::make_dialog("confirm_overlay", 0.18f, 0.82f, 0.26f, 0.76f);
+            ui::make_dialog("confirm_overlay", 0.18f, 0.82f, 0.24f, 0.78f);
         NodeRef<PanelContainer> panel = layout.panel;
         NodeRef<Label> title = ui::add_stretched_label(
-            layout.body, "confirm_title", "CONFIRMAR BORRADO",
+            layout.body, "confirm_title", title_text,
             ui::palette::kError, 1);
         confirm_label = ui::add_stretched_label(
-            layout.body, "confirm_label",
-            "Borrar " + relative_display(pending_path) + " ?\n\n"
-                + pending_path.string(),
-            ui::palette::kText, 3);
+            layout.body, "confirm_label", message,
+            ui::palette::kText, 4);
         NodeRef<HBox> buttons = ui::add_row(layout.body, "confirm_buttons", 1);
         NodeRef<Button> delete_button = ui::add_button(
-            buttons, "delete_button", "Borrar (y)", ui::ButtonVariant::Danger);
+            buttons, "delete_button", action_label, ui::ButtonVariant::Danger);
         NodeRef<Button> cancel_button_local = ui::add_button(
             buttons, "cancel_button", "Cancelar (n)", ui::ButtonVariant::Neutral);
         confirm_footer = ui::add_stretched_label(
@@ -2001,7 +2443,7 @@ private:
         NodeRef<Label> label_ref = confirm_label;
         NodeRef<Label> footer_ref = confirm_footer;
         if (auto* button = delete_button.get()) {
-            button->connect_signal("clicked", [this] { confirm_delete(); });
+            button->connect_signal("clicked", [this] { confirm_accept(); });
         }
         if (auto* button = cancel_button_local.get()) {
             button->connect_signal("clicked", [this] { close_top_overlay(); });
@@ -2021,7 +2463,7 @@ private:
                 if (!event.is_key() || !event.pressed) return false;
                 if (event.key == Key::TAB) return false;
                 if (event.text == U'y' || event.text == U'Y') {
-                    confirm_delete();
+                    confirm_accept();
                     return true;
                 }
                 if (event.text == U'n' || event.text == U'N') {
@@ -2033,7 +2475,54 @@ private:
         if (auto* button = cancel_button_local.get()) button->grab_focus();
     }
 
-    void confirm_delete() {
+    void begin_delete() {
+        if (selected_path.empty()) {
+            log_line("[!] selecciona un archivo o carpeta");
+            return;
+        }
+        pending_path = selected_path;
+        open_confirm_overlay("CONFIRMAR BORRADO",
+                             "Borrar " + relative_display(pending_path) + " ?\n\n"
+                                 + pending_path.string(),
+                             "Borrar (y)", ConfirmAction::DeleteFile);
+    }
+
+    void confirm_accept() {
+        if (confirm_action == ConfirmAction::DeleteProfile) {
+            const std::string alias = pending_profile_alias;
+            std::string error;
+            if (!board_profiles->remove(alias, &error)) {
+                log_line("[!] " + error);
+                close_top_overlay();
+                return;
+            }
+            if (alias_same(active_profile_alias, alias)) {
+                active_profile_alias.clear();
+            }
+            log_line("[perfil] eliminada \"" + alias + "\"");
+            close_top_overlay();
+            refresh_board_tab(true);
+            update_board_catalog_list();
+            refresh_header();
+            return;
+        }
+        if (confirm_action == ConfirmAction::OverwriteProfile) {
+            std::string error;
+            if (!save_pending_profile(pending_profile.alias, &error)) {
+                log_line("[!] " + error);
+                if (auto* label = confirm_label.get()) {
+                    label->set_text("No se pudo guardar el perfil.\n\n" + error);
+                }
+                if (auto* label = confirm_footer.get()) {
+                    label->set_text(ui::truncate_text(error, 60));
+                    label->set_text_color(ui::palette::kError);
+                }
+                return;
+            }
+            close_top_overlay();
+            return;
+        }
+
         const fs::path target = pending_path;
         const fs::path parent = target.parent_path();
         const FileActionResult result = remove_path(target, root_path);
@@ -2116,9 +2605,15 @@ private:
 
     // --- Overlays: port picker ----------------------------------------------
 
-    void open_port_picker(PendingAction pending) {
+    void open_port_picker(PendingAction pending,
+                          std::vector<std::string> filter = {},
+                          std::string hint = {},
+                          std::string keep_profile = {}) {
         if (!overlay_stack.empty()) return;
         pending_action = pending;
+        port_picker_filter = std::move(filter);
+        port_picker_hint = std::move(hint);
+        port_picker_keep_profile = std::move(keep_profile);
         port_picker_signature.clear();
         port_picker_addresses.clear();
 
@@ -2189,16 +2684,43 @@ private:
         if (list == nullptr) return;
 
         const BoardInfo board = state->board_snapshot();
-        const std::vector<DetectedPort> ports = order_ports(board.ports);
-        std::string signature = board.scan_error + "|";
+        const std::vector<DetectedPort> all_ports = order_ports(board.ports);
+        std::vector<DetectedPort> ports;
+        if (port_picker_filter.empty()) {
+            ports = all_ports;
+        } else {
+            for (const DetectedPort& port : all_ports) {
+                if (std::find(port_picker_filter.begin(), port_picker_filter.end(),
+                              port.address) != port_picker_filter.end()) {
+                    ports.push_back(port);
+                }
+            }
+        }
+        std::string signature = board.scan_error + "|" + port_picker_hint + "|"
+            + port_picker_keep_profile + "|";
         for (const DetectedPort& port : ports) {
             signature += port.address + "@" + port.label + "@" + port.board_name
                 + "@" + port.fqbn + "@" + port.serial + "@" + port.vid + "@"
-                + port.pid + "@" + (port.can_read ? "r" : "-")
+                + port.pid + "@" + port.by_path + "@" + (port.can_read ? "r" : "-")
                 + (port.can_write ? "w" : "-") + "|";
         }
         if (!force && signature == port_picker_signature) return;
         port_picker_signature = signature;
+
+        auto aliases_for_port = [this, &board](const std::string& address) {
+            if (!board_profiles) return std::string();
+            std::string aliases;
+            for (const BoardProfile& profile : board_profiles->all()) {
+                const ProfilePortResolution resolution =
+                    resolve_profile_port(profile, board.ports);
+                if (resolution.state == ProfilePortState::Matched
+                    && resolution.address == address) {
+                    if (!aliases.empty()) aliases += ", ";
+                    aliases += profile.alias;
+                }
+            }
+            return aliases;
+        };
 
         std::string previous;
         if (const int selected = list->selected();
@@ -2223,6 +2745,8 @@ private:
                 ? port.board_name : (port.fqbn.empty() ? "placa desconocida" : port.fqbn);
             item += "  " + board_name;
             if (!port.serial.empty()) item += "  SN:" + port.serial;
+            const std::string aliases = aliases_for_port(port.address);
+            if (!aliases.empty()) item += "  [perfil: " + aliases + "]";
             items.push_back(std::move(item));
             if (port.address == previous) selected_index = index;
         }
@@ -2241,14 +2765,21 @@ private:
             std::string line1;
             std::string line2;
             std::uint16_t color = ui::palette::kAccentCyan;
-            if (!board.scan_error.empty()) {
+            if (!port_picker_hint.empty() && !ports.empty()) {
+                line1 = port_picker_hint;
+                line2 = std::to_string(ports.size())
+                    + " candidato(s); Enter elige el puerto.";
+                color = ui::palette::kWarning;
+            } else if (!board.scan_error.empty()) {
                 line1 = "Escaneo: " + board.scan_error;
                 line2 = ports.empty()
                     ? "Pulsa r para reescanear o Esc para continuar sin placa."
-                    : "Elige el puerto; solo se recuerda durante la sesion.";
+                    : "Elige el puerto; Enter confirma (solo sesion).";
                 color = ui::palette::kWarning;
             } else if (ports.empty()) {
-                line1 = "No se detectan puertos todavia.";
+                line1 = port_picker_hint.empty()
+                    ? "No se detectan puertos todavia."
+                    : port_picker_hint;
                 line2 = "Conecta la placa y pulsa r, o Esc para continuar sin placa.";
                 color = ui::palette::kWarning;
             } else {
@@ -2294,7 +2825,10 @@ private:
 
         const bool monitor_open = monitor_panel && monitor_panel->is_open();
         const PendingAction action = pending_action;
+        const std::string keep_profile = port_picker_keep_profile;
         pending_action = PendingAction::None;
+        if (keep_profile.empty()) active_profile_alias.clear();
+        else active_profile_alias = keep_profile;
         close_top_overlay();
         if (monitor_open) monitor_panel->restart_if_open();
         refresh_board_tab(true);
@@ -2335,7 +2869,7 @@ private:
         const std::string address = active_port_address(board);
         std::string context = "Placa desconocida en "
             + (address.empty() ? std::string("el puerto") : address)
-            + "; elige una del catalogo o escribe un FQBN.";
+            + "; elige una de tus placas guardadas, del catalogo o escribe un FQBN.";
         fqbn_picker_context->set_text(ui::truncate_text(context, 68));
 
         NodeRef<Label> context_ref = fqbn_picker_context;
@@ -2392,57 +2926,117 @@ private:
 
         std::string signature = query + "|" + (loading ? "1" : "0") + "|"
             + (using_cache ? "1" : "0") + "|" + error + "|"
-            + std::to_string(last_catalog_count);
+            + std::to_string(last_catalog_count) + "|" + active_profile_alias + "|";
+        if (board_profiles) {
+            for (const BoardProfile& profile : board_profiles->all()) {
+                signature += profile.alias + "@" + profile.fqbn + "@" + profile.board_name + ";";
+            }
+        }
         if (!force && signature == fqbn_picker_signature) return;
         fqbn_picker_signature = signature;
 
-        std::string previous;
-        if (const int selected = list->selected();
-            selected >= 0 && selected < static_cast<int>(fqbn_picker_entries.size())) {
-            previous = fqbn_picker_entries[static_cast<std::size_t>(selected)].fqbn;
+        std::string previous_profile;
+        std::string previous_fqbn;
+        if (const int selected = list->selected(); selected >= 0) {
+            if (selected < static_cast<int>(fqbn_picker_profiles.size())) {
+                previous_profile =
+                    fqbn_picker_profiles[static_cast<std::size_t>(selected)].alias;
+            } else {
+                const int entry_index = selected
+                    - static_cast<int>(fqbn_picker_profiles.size());
+                if (entry_index >= 0
+                    && entry_index < static_cast<int>(fqbn_picker_entries.size())) {
+                    previous_fqbn = fqbn_picker_entries[
+                        static_cast<std::size_t>(entry_index)].fqbn;
+                }
+            }
         }
 
+        std::vector<BoardProfile> matching_profiles;
+        if (board_profiles) {
+            for (const BoardProfile& profile : board_profiles->all()) {
+                const std::string haystack = profile.alias + " " + profile.board_name
+                    + " " + profile.fqbn;
+                if (text_matches_query(haystack, query)) {
+                    matching_profiles.push_back(profile);
+                }
+            }
+        }
+
+        fqbn_picker_profiles = std::move(matching_profiles);
         fqbn_picker_entries = board_catalog->search(query);
         std::vector<std::string> items;
-        items.reserve(fqbn_picker_entries.size());
+        items.reserve(fqbn_picker_profiles.size() + fqbn_picker_entries.size());
         int selected_index = -1;
+
+        for (int index = 0; index < static_cast<int>(fqbn_picker_profiles.size()); ++index) {
+            const BoardProfile& profile =
+                fqbn_picker_profiles[static_cast<std::size_t>(index)];
+            const std::string model = profile.board_name.empty()
+                ? profile.fqbn : profile.board_name + "  [" + profile.fqbn + "]";
+            items.push_back("[perfil] " + profile.alias + "  ·  " + model);
+            if (!previous_profile.empty() && alias_same(profile.alias, previous_profile)) {
+                selected_index = index;
+            }
+        }
+        const int offset = static_cast<int>(fqbn_picker_profiles.size());
         for (int index = 0; index < static_cast<int>(fqbn_picker_entries.size()); ++index) {
             const BoardEntry& entry = fqbn_picker_entries[static_cast<std::size_t>(index)];
             std::string item = entry.preset ? "★ " : "  ";
             item += entry.name + "  [" + entry.fqbn + "]";
             items.push_back(std::move(item));
-            if (!previous.empty() && entry.fqbn == previous) selected_index = index;
+            if (!previous_fqbn.empty() && entry.fqbn == previous_fqbn) {
+                selected_index = offset + index;
+            }
         }
         list->set_items(std::move(items));
         list->clear_item_colors();
-        for (int index = 0; index < static_cast<int>(fqbn_picker_entries.size()); ++index) {
-            const BoardEntry& entry = fqbn_picker_entries[static_cast<std::size_t>(index)];
-            if (!session.fqbn.empty() && entry.fqbn == session.fqbn) {
-                list->set_item_color(index, ui::palette::kAccentGreen);
-            } else if (entry.preset) {
-                list->set_item_color(index, ui::palette::kAccentCyan);
-            } else {
-                list->set_item_color(index, ui::palette::kText);
-            }
+        for (int index = 0; index < static_cast<int>(fqbn_picker_profiles.size()); ++index) {
+            const BoardProfile& profile =
+                fqbn_picker_profiles[static_cast<std::size_t>(index)];
+            const bool active = !active_profile_alias.empty()
+                && alias_same(active_profile_alias, profile.alias);
+            list->set_item_color(index, active ? ui::palette::kAccentGreen
+                                               : ui::palette::kAccentCyan);
         }
+        for (int index = 0; index < static_cast<int>(fqbn_picker_entries.size()); ++index) {
+            const BoardEntry& entry =
+                fqbn_picker_entries[static_cast<std::size_t>(index)];
+            std::uint16_t color = ui::palette::kText;
+            if (!session.fqbn.empty() && entry.fqbn == session.fqbn) {
+                color = ui::palette::kAccentGreen;
+            } else if (entry.preset) {
+                color = ui::palette::kAccentCyan;
+            }
+            list->set_item_color(offset + index, color);
+        }
+        const int total_items = static_cast<int>(fqbn_picker_profiles.size()
+                                                 + fqbn_picker_entries.size());
         if (selected_index >= 0) list->set_selected(selected_index);
-        else if (!fqbn_picker_entries.empty() && list->selected() < 0) list->set_selected(0);
+        else if (total_items > 0
+                 && (list->selected() < 0 || list->selected() >= total_items)) {
+            list->set_selected(0);
+        }
 
         if (auto* status = fqbn_picker_status.get()) {
             std::string text;
             std::uint16_t color = ui::palette::kMuted;
             const std::size_t count = fqbn_picker_entries.size();
+            const std::string saved_prefix = fqbn_picker_profiles.empty()
+                ? std::string()
+                : std::to_string(fqbn_picker_profiles.size()) + " guardada(s) · ";
             if (loading) {
-                text = "Catalogo: cargando en segundo plano...";
+                text = saved_prefix + "catalogo: cargando en segundo plano...";
                 color = ui::palette::kAccentCyan;
             } else if (!error.empty()) {
-                text = "Catalogo: " + error + (using_cache ? " (cache)" : " (solo presets)");
+                text = saved_prefix + "catalogo: " + error
+                    + (using_cache ? " (cache)" : " (solo presets)");
                 color = ui::palette::kWarning;
             } else if (using_cache) {
-                text = std::to_string(count) + " placas (catalogo en cache)";
+                text = saved_prefix + std::to_string(count) + " en catalogo (cache)";
                 color = ui::palette::kAccentCyan;
             } else {
-                text = std::to_string(count) + " placas";
+                text = saved_prefix + std::to_string(count) + " en catalogo";
                 color = ui::palette::kAccentGreen;
             }
             status->set_text(ui::truncate_text(text, 68));
@@ -2451,12 +3045,32 @@ private:
     }
 
     void select_fqbn_by_index(int index) {
-        if (index < 0 || index >= static_cast<int>(fqbn_picker_entries.size())) return;
-        const std::string value = fqbn_picker_entries[static_cast<std::size_t>(index)].fqbn;
+        if (index < 0) return;
+        if (index < static_cast<int>(fqbn_picker_profiles.size())) {
+            const BoardProfile profile =
+                fqbn_picker_profiles[static_cast<std::size_t>(index)];
+            if (service->busy()) {
+                log_line("[!] hay un trabajo en curso; espera para cambiar de placa");
+                return;
+            }
+            const PendingAction action = pending_action;
+            pending_action = PendingAction::None;
+            close_top_overlay();
+            apply_profile(profile, action);
+            return;
+        }
+        const int entry_index = index - static_cast<int>(fqbn_picker_profiles.size());
+        if (entry_index < 0
+            || entry_index >= static_cast<int>(fqbn_picker_entries.size())) {
+            return;
+        }
+        const std::string value =
+            fqbn_picker_entries[static_cast<std::size_t>(entry_index)].fqbn;
         if (service->busy()) {
             log_line("[!] hay un trabajo en curso; espera para cambiar de placa");
             return;
         }
+        active_profile_alias.clear();
         session.fqbn = value;
         service->set_fqbn(value);
         log_line("[placa] FQBN de sesion: " + value);
@@ -2485,6 +3099,7 @@ private:
             return;
         }
         const std::string value = trim_copy(text);
+        active_profile_alias.clear();
         session.fqbn = value;
         service->set_fqbn(value);
         log_line("[placa] FQBN de sesion: " + value);

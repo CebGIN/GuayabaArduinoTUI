@@ -34,6 +34,7 @@ struct Config {
 };
 
 std::string default_config_path();
+std::string default_profiles_path();
 std::string default_cache_dir();
 
 // Missing file is not an error: it returns `config` unchanged.

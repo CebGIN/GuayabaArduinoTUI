@@ -34,6 +34,7 @@ void run_config_tests();
 void run_appstate_tests();
 void run_selection_tests();
 void run_board_catalog_tests();
+void run_board_profiles_tests();
 void run_tree_tests();
 void run_process_tests();
 void run_serial_tests();

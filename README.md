@@ -48,19 +48,33 @@ incluido como submodulo en `third_party/GuayabaTUIEngine` y fijado al tag
 - **Compilacion y subida** con `arduino-cli` en un hilo aparte; la interfaz
   sigue respondiendo y el log se ve en vivo.
 - **Placa y puerto** (pestana 2): puerto, VID/PID, serial, placa detectada, FQBN
-  resuelto, acceso/permisos y errores de escaneo. Boton para reabrir el picker de
-  puerto y catalogo de placas con busqueda por nombre/FQBN (presets AVR +
-  `arduino-cli board listall` en segundo plano + cache de 24 h).
+  resuelto, acceso/permisos y errores de escaneo; boton para reabrir el picker de
+  puerto, boton `Guardar placa (F4)` y catalogo de placas con busqueda por
+  nombre/FQBN (presets AVR + `arduino-cli board listall` en segundo plano + cache
+  de 24 h).
+- **Perfiles de placa ("Mis placas")**: guarda la placa actual con un alias
+  (`F4`), su FQBN y sus identificadores USB estables (VID/PID, serial y ruta
+  `by-path`); no ata el perfil a `/dev/ttyUSB*`. En la pestana Placa aparecen en
+  la lista `MIS PLACAS` con su modelo y estado (`/dev/ttyUSB0`, `ausente` o
+  `ambigua (N)`). `Enter` aplica un perfil y resuelve el puerto por identidad
+  aunque la placa cambie de conector; `F6` renombra el alias y `Supr` elimina el
+  perfil con confirmacion. Los perfiles tambien aparecen primero en el selector
+  de FQBN cuando la placa es desconocida. Si hay dos placas identicas sin serial
+  unico se abre el picker filtrado con los candidatos; si no aparece ninguna se
+  conserva el FQBN y se pedira puerto al subir. Se persisten en
+  `~/.config/guayaba-arduino-tui/perfiles.ini`.
 - **Picker de puerto al arrancar**: si `port` es `auto` (o vacio) y no hay
   puerto elegido en la sesion, se abre siempre el overlay modal, incluso con una
   sola placa. Con 0 puertos muestra un mensaje claro y permite reescanear o
   continuar sin placa. `--port DEV` explicito evita el picker. La eleccion vive
   en `SessionSelection` y no se guarda sola en `config.ini`.
-- **FQBN automatico y modal al compilar**: con `fqbn = auto` se usa el FQBN de
+- **FQBN automatico y modal al compilar**: con `fqbn = auto` se usa el FQBN
+  elegido en la sesion (perfil guardado, catalogo o picker) o, si no hay, el de
   la placa detectada; si la placa es desconocida, al compilar/subir se abre un
-  overlay modal con busqueda en el catalogo, presets y FQBN personalizado. Al
-  elegir se recuerda en la sesion, se llama a `set_fqbn()` y se reanuda la accion
-  pendiente (compilar, subir o subir+monitor).
+  overlay modal con tus perfiles guardados primero, busqueda en el catalogo,
+  presets y FQBN personalizado. Al elegir se recuerda en la sesion, se llama a
+  `set_fqbn()` y se reanuda la accion pendiente (compilar, subir o
+  subir+monitor).
 - **Monitor serie** (pestana 3): vista con scroll al final, estado
   abierto/cerrado, puerto y baudios; abrir/cerrar; baudios de la lista ampliada
   (hasta 921600) y personalizados (1..4000000) con reinicio automatico si el
@@ -153,11 +167,14 @@ evita el picker de arranque.
   mismo tema fijo y un script de teclado propio para `Tab` (el `FocusManager`
   del motor recorre la escena, no la pila de overlays).
 - Orden de resolucion del FQBN: `fqbn` explicito en config/`--fqbn` >
-  placa detectada por `arduino-cli` > FQBN recordado en la sesion > selector
-  modal al compilar. Si el FQBN es explicito, la pestana Placa lo indica y
-  recuerda que `F2 > FQBN: auto` vuelve a modo automatico.
+  eleccion explicita de la sesion (perfil guardado, catalogo o picker) > placa
+  detectada por `arduino-cli` > selector modal al compilar. Si el FQBN es
+  explicito en config, la pestana Placa lo indica y recuerda que
+  `F2 > FQBN: auto` vuelve a modo automatico.
 - El puerto activo para subir y para el monitor es el elegido en la sesion (o el
-  explicito de config/`--port`), nunca uno obsoleto.
+  explicito de config/`--port`), nunca uno obsoleto. Con un perfil activo, antes
+  de subir o abrir el monitor se vuelve a resolver su puerto por VID/PID, serial
+  o ruta USB, de modo que puedes cambiar la placa de conector sin tocar nada.
 
 ## Teclas
 
@@ -178,6 +195,9 @@ evita el picker de arranque.
 | `a` | menu de acciones de archivo |
 | `g` | busqueda global |
 | `F2` | ajustes: puerto, FQBN, baudios, editor, campana, profundidad, ocultos |
+| `F4` | guardar la placa actual como perfil con alias (pide o confirma alias) |
+| `F6` | en la pestana Placa: renombrar el perfil seleccionado |
+| `Supr` | en la pestana Placa: eliminar el perfil seleccionado (con confirmacion) |
 | `F1` o `?` | ayuda |
 | `/` | ir a la pestana Sketch y enfocar el filtro |
 | `r` | reescanear el arbol (en el picker de puerto: reescanear puertos) |
@@ -221,6 +241,35 @@ FQBN, el catalogo de Placa y el baud seleccionado en Monitor son de sesion: no
 se escriben en `config.ini` hasta que las confirmas explicitamente desde `F2`.
 `F2` no cambia `root` ni `arduino_cli`. Los flags de la linea de comandos siguen
 teniendo prioridad en el siguiente arranque; la TUI lo recuerda en el log.
+
+## Perfiles de placas (`perfiles.ini`)
+
+Archivo por defecto: `~/.config/guayaba-arduino-tui/perfiles.ini` (bajo
+`$XDG_CONFIG_HOME` si esta definido). Se guarda de forma atomica y es editable a
+mano:
+
+```ini
+[perfil "nano-azul"]
+fqbn = arduino:avr:nano:cpu=atmega328old
+nombre = Arduino Nano
+vid = 1a86
+pid = 7523
+serial = SN-NANO-1
+by_path = pci-0000:00:14.0-usb-0:4:1.0-port0
+```
+
+- El alias es unico sin distinguir mayusculas; no puede contener comillas,
+  corchetes, `=` ni caracteres de control. El FQBN es obligatorio.
+- `vid`, `pid`, `serial` y `by_path` son la identidad de la placa. `by_path` se
+  rellena leyendo `/dev/serial/by-path` y solo se usa como desempate.
+- Al aplicar un perfil: primero se busca coincidencia de serial + VID/PID; si no,
+  VID/PID (sin aceptar puertos con otro serial distinto); si hay varias, se
+  desempata por `by_path`; si sigue habiendo varias se abre el picker filtrado;
+  si no hay ninguna se conserva el FQBN y se pedira puerto al subir o abrir el
+  monitor. Las placas CH340 sin serial unico pueden resultar ambiguas si hay
+  varias conectadas a la vez.
+- Si `fqbn` o `port` estan fijados explicitamente en `config.ini`/CLI, siguen
+  teniendo prioridad y la app lo avisa en ACTIVIDAD.
 
 ## Monitor serie
 
@@ -307,11 +356,13 @@ temporal del sistema si no esta definida); no hace falta preparar ninguna
 carpeta.
 
 Cubren el parser JSON, la configuracion y su guardado, la seleccion de
-puerto/FQBN, el catalogo de placas y su cache, el arbol (orden, expansion,
-filtro), los procesos (timeout y cancelacion), el monitor serie con un pty
-(incluido envio, pausa, timestamps y baudios), la conversion de `.cpp` a sketch,
-el parser de errores, tamanos y metricas de build, las acciones de archivo, la
-busqueda y la construccion del comando del editor.
+puerto/FQBN, el catalogo de placas y su cache, los perfiles de placa (INI
+atomico, validaciones, resolucion de puerto por VID/PID/serial/by_path), el
+arbol (orden, expansion, filtro), los procesos (timeout y cancelacion), el
+monitor serie con un pty (incluido envio, pausa, timestamps y baudios), la
+conversion de `.cpp` a sketch, el parser de errores, tamanos y metricas de
+build, las acciones de archivo, la busqueda y la construccion del comando del
+editor.
 
 ## Submodulo
 

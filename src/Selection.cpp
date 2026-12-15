@@ -57,13 +57,15 @@ FqbnResolution resolve_fqbn(const DetectedPort& port,
         return {config_fqbn, false};
     }
 
+    // Una eleccion explicita del usuario en la sesion (perfil guardado,
+    // catalogo o FQBN personalizado) manda sobre la placa autodetectada.
+    if (!session.fqbn.empty()) {
+        return {session.fqbn, false};
+    }
+
     const std::string& detected = !port.fqbn.empty() ? port.fqbn : board.matching_fqbn;
     if (!detected.empty()) {
         return {detected, false};
-    }
-
-    if (!session.fqbn.empty()) {
-        return {session.fqbn, false};
     }
 
     return {{}, true};

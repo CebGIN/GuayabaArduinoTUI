@@ -18,6 +18,7 @@ struct DetectedPort {
     std::string vid;
     std::string pid;
     std::string serial;
+    std::string by_path; // enlace estable en /dev/serial/by-path
     std::string board_name;
     std::string fqbn;
     bool can_read = false;
@@ -30,6 +31,7 @@ struct BoardInfo {
     std::string vid;
     std::string pid;
     std::string serial;
+    std::string by_path;
     std::string protocol;
     std::string protocol_label;
     std::string matching_board;

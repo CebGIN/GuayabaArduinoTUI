@@ -123,10 +123,11 @@ void run_selection_tests() {
     CHECK(!resolved.needs_selection);
     CHECK(resolved.fqbn == "arduino:avr:nano:cpu=atmega328old");
 
-    // Una placa detectada tiene prioridad sobre lo recordado en sesion.
+    // Una eleccion explicita en sesion (perfil, catalogo o picker) manda sobre
+    // la placa detectada.
     resolved = resolve_fqbn(usb0, board, "auto", remembered);
     CHECK(!resolved.needs_selection);
-    CHECK(resolved.fqbn == "arduino:avr:uno");
+    CHECK(resolved.fqbn == "arduino:avr:nano:cpu=atmega328old");
 
     // FQBN explicito en config ignora la deteccion y la sesion.
     resolved = resolve_fqbn(usb0, board, "arduino:avr:nano", remembered);
