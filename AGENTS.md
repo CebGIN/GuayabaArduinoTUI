@@ -106,9 +106,10 @@ Owned targets (`guayaba_arduino_core`, `guayaba-arduino-tui`, tests) build with
   refreshes UIs; before upload/monitor actions it re-resolves the profile port
   (opening a filtered port picker on ambiguity). Manual port/FQBN changes clear
   the active alias; renaming the active profile updates it. Profile operations:
-  `F4` save current board (requires active port + resolved FQBN, confirm on
-  overwrite), `F6` rename, `Delete` remove (F6/Delete only in Placa tab), all
-  via modal text/confirm overlays. Saved profiles also appear first in the FQBN
+  `F4` save current board (if FQBN is unresolved it opens the FQBN picker with
+  `PendingAction::SaveProfile` and then continues to the alias overlay; requires
+  active port + resolved FQBN, confirm on overwrite), `F6` rename, `Delete`
+  remove (F6/Delete only in Placa tab), all via modal text/confirm overlays. Saved profiles also appear first in the FQBN
   picker and as `[perfil: alias]` hints in the port picker. Explicit config/CLI
   port or fqbn still wins and is logged.
 - `ArduinoService` owns a job worker plus a port scanner polling every 2 s.

@@ -54,7 +54,9 @@ incluido como submodulo en `third_party/GuayabaTUIEngine` y fijado al tag
   de 24 h).
 - **Perfiles de placa ("Mis placas")**: guarda la placa actual con un alias
   (`F4`), su FQBN y sus identificadores USB estables (VID/PID, serial y ruta
-  `by-path`); no ata el perfil a `/dev/ttyUSB*`. En la pestana Placa aparecen en
+  `by-path`); no ata el perfil a `/dev/ttyUSB*`. Si la placa aun no tiene FQBN
+  resuelto, `F4` abre primero el selector de modelo y despues pide el alias. En
+  la pestana Placa aparecen en
   la lista `MIS PLACAS` con su modelo y estado (`/dev/ttyUSB0`, `ausente` o
   `ambigua (N)`). `Enter` aplica un perfil y resuelve el puerto por identidad
   aunque la placa cambie de conector; `F6` renombra el alias y `Supr` elimina el

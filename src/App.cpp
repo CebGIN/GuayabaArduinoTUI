@@ -162,6 +162,7 @@ private:
         Upload,
         UploadAndMonitor,
         OpenMonitor,
+        SaveProfile,
     };
 
     struct OverlayEntry {
@@ -891,6 +892,14 @@ private:
         return name;
     }
 
+    std::string board_name_for_fqbn(const std::string& fqbn) const {
+        if (!board_catalog || fqbn.empty()) return {};
+        for (const BoardEntry& entry : board_catalog->all()) {
+            if (entry.fqbn == fqbn) return entry.name;
+        }
+        return {};
+    }
+
     FqbnResolution current_fqbn_resolution(const BoardInfo& board,
                                            const std::string& port_address) const {
         const DetectedPort port = find_port(board, port_address);
@@ -962,7 +971,7 @@ private:
     }
 
     void begin_action(PendingAction action) {
-        if (action == PendingAction::None) return;
+        if (action == PendingAction::None || action == PendingAction::SaveProfile) return;
 
         if (action == PendingAction::OpenMonitor) {
             if (monitor_panel->is_open()) {
@@ -1329,6 +1338,10 @@ private:
         refresh_header();
         update_status();
 
+        if (action == PendingAction::SaveProfile) {
+            open_save_profile();
+            return true;
+        }
         if (match.state == ProfilePortState::Ambiguous) {
             open_port_picker(
                 action, match.candidates,
@@ -1350,6 +1363,7 @@ private:
         log_line("[perfil] guardada \"" + pending_profile.alias + "\" ("
                  + pending_profile.fqbn + " · "
                  + profile_identity_summary(pending_profile) + ")");
+        set_header_status("perfil guardado", ui::palette::kAccentGreen);
         refresh_board_tab(true);
         update_board_catalog_list();
         refresh_header();
@@ -1365,14 +1379,15 @@ private:
         const FqbnResolution resolution = current_fqbn_resolution(board, address);
 
         if (resolution.needs_selection || resolution.fqbn.empty()) {
-            log_line("[!] elige primero el FQBN de la placa en el catalogo o con"
-                     " FQBN personalizado; despues pulsa F4 para guardarla");
-            select_tab(1, false);
-            if (auto* list = board_panel->catalog_list_ref().get()) list->grab_focus();
+            // La placa aun no tiene modelo: pedir FQBN primero y luego seguir
+            // con el overlay de alias.
+            pending_action = PendingAction::SaveProfile;
+            open_fqbn_picker(PendingAction::SaveProfile);
             return;
         }
         if (address.empty()) {
             log_line("[!] no hay placa detectada: conectala por USB para guardar su perfil");
+            set_header_status("sin placa para guardar", ui::palette::kWarning);
             select_tab(1, false);
             return;
         }
@@ -1381,11 +1396,13 @@ private:
         if (!has_identity) {
             log_line("[!] la placa en " + address
                      + " no reporta VID/PID, serial ni ruta USB; no se puede identificar");
+            set_header_status("placa sin IDs USB", ui::palette::kWarning);
             return;
         }
 
-        const std::string board_name = !port.board_name.empty()
+        std::string board_name = !port.board_name.empty()
             ? port.board_name : board.matching_board;
+        if (board_name.empty()) board_name = board_name_for_fqbn(resolution.fqbn);
         pending_profile = BoardProfile{};
         pending_profile.fqbn = resolution.fqbn;
         pending_profile.board_name = board_name;
@@ -1764,6 +1781,8 @@ private:
         if (pending_action == PendingAction::None) return;
         if (kind == OverlayKind::PortPicker) {
             log_line("[info] sin puerto: accion cancelada");
+        } else if (pending_action == PendingAction::SaveProfile) {
+            log_line("[info] guardado de placa cancelado");
         } else {
             log_line("[info] seleccion de placa cancelada");
         }
@@ -2844,11 +2863,14 @@ private:
         pending_action = pending;
         fqbn_picker_signature.clear();
 
+        const bool for_save = pending == PendingAction::SaveProfile;
         ui::DialogLayout layout =
             ui::make_dialog("fqbn_picker", 0.04f, 0.96f, 0.04f, 0.96f);
         NodeRef<PanelContainer> panel = layout.panel;
         NodeRef<Label> title = ui::add_stretched_label(
-            layout.body, "fqbn_title", "SELECCIONAR PLACA (FQBN)",
+            layout.body, "fqbn_title",
+            for_save ? "ELEGIR MODELO PARA GUARDAR (FQBN)"
+                     : "SELECCIONAR PLACA (FQBN)",
             ui::palette::kAccentCyan, 1);
         fqbn_picker_context = ui::add_stretched_label(
             layout.body, "fqbn_context", "", ui::palette::kText, 1);
@@ -2867,9 +2889,17 @@ private:
 
         const BoardInfo board = state->board_snapshot();
         const std::string address = active_port_address(board);
-        std::string context = "Placa desconocida en "
-            + (address.empty() ? std::string("el puerto") : address)
-            + "; elige una de tus placas guardadas, del catalogo o escribe un FQBN.";
+        std::string context;
+        if (for_save) {
+            context = "La placa en "
+                + (address.empty() ? std::string("el puerto") : address)
+                + " aun no tiene modelo; elige el FQBN en el catalogo o escribelo"
+                  " para guardar su perfil.";
+        } else {
+            context = "Placa desconocida en "
+                + (address.empty() ? std::string("el puerto") : address)
+                + "; elige una de tus placas guardadas, del catalogo o escribe un FQBN.";
+        }
         fqbn_picker_context->set_text(ui::truncate_text(context, 68));
 
         NodeRef<Label> context_ref = fqbn_picker_context;
@@ -2924,9 +2954,11 @@ private:
         const std::string error = board_catalog->error();
         const bool using_cache = board_catalog->using_cache();
 
+        const bool for_save = pending_action == PendingAction::SaveProfile;
         std::string signature = query + "|" + (loading ? "1" : "0") + "|"
             + (using_cache ? "1" : "0") + "|" + error + "|"
-            + std::to_string(last_catalog_count) + "|" + active_profile_alias + "|";
+            + std::to_string(last_catalog_count) + "|" + active_profile_alias + "|"
+            + (for_save ? "save" : "pick") + "|";
         if (board_profiles) {
             for (const BoardProfile& profile : board_profiles->all()) {
                 signature += profile.alias + "@" + profile.fqbn + "@" + profile.board_name + ";";
@@ -2953,7 +2985,7 @@ private:
         }
 
         std::vector<BoardProfile> matching_profiles;
-        if (board_profiles) {
+        if (board_profiles && !for_save) {
             for (const BoardProfile& profile : board_profiles->all()) {
                 const std::string haystack = profile.alias + " " + profile.board_name
                     + " " + profile.fqbn;
@@ -3056,6 +3088,15 @@ private:
             const PendingAction action = pending_action;
             pending_action = PendingAction::None;
             close_top_overlay();
+            if (action == PendingAction::SaveProfile) {
+                active_profile_alias.clear();
+                session.fqbn = profile.fqbn;
+                service->set_fqbn(profile.fqbn);
+                refresh_board_tab(true);
+                update_board_catalog_list();
+                open_save_profile();
+                return;
+            }
             apply_profile(profile, action);
             return;
         }
@@ -3079,7 +3120,8 @@ private:
         close_top_overlay();
         refresh_board_tab(true);
         update_board_catalog_list();
-        if (action != PendingAction::None) begin_action(action);
+        if (action == PendingAction::SaveProfile) open_save_profile();
+        else if (action != PendingAction::None) begin_action(action);
     }
 
     void submit_custom_fqbn(const std::string& text) {
@@ -3108,7 +3150,8 @@ private:
         close_top_overlay();
         refresh_board_tab(true);
         update_board_catalog_list();
-        if (action != PendingAction::None) begin_action(action);
+        if (action == PendingAction::SaveProfile) open_save_profile();
+        else if (action != PendingAction::None) begin_action(action);
     }
 
     // --- Overlays: baud picker ----------------------------------------------
