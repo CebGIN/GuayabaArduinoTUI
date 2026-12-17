@@ -218,7 +218,7 @@ Archivo por defecto: `~/.config/guayaba-arduino-tui/config.ini`.
 
 ```ini
 # ruta raiz; vacio o ausente = directorio actual
-root = /home/cebrian/Documentos/Code/URU/Micro/Arduino
+root = ~/sketches
 
 # 'auto' abre el picker de puerto al arrancar
 port = auto
